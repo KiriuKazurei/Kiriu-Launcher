@@ -269,21 +269,26 @@ namespace XelLauncher.Helpers
                 if (entry != null)
                 {
                     LinkedClientPolicy.UpdatePath(cfg, entry, installPath);
+                    ConfigHelper.SyncCompatibleChannelRootPaths(cfg, iconName);
                     if (!string.IsNullOrEmpty(localVersion))
                         entry.LocalVersion = localVersion;
                 }
 
-                cfg.GameStatusCache[iconName] = new Models.CachedGameStatus
-                {
-                    IsInstalled = status?.IsInstalled ?? true,
-                    HasUpdate = status.HasUpdate,
-                    HasPreload = status?.HasPreload ?? false,
-                    PreloadCompleted = false,
-                    LocalVersion = localVersion,
-                    RemoteVersion = remoteVersion,
-                    PreloadVersion = status?.PreloadVersion ?? "",
-                    InstallPath = installPath
-                };
+                ConfigHelper.SyncCompatibleGameStatusCache(
+                    cfg,
+                    iconName,
+                    new Models.CachedGameStatus
+                    {
+                        IsInstalled = status?.IsInstalled ?? true,
+                        HasUpdate = status.HasUpdate,
+                        HasPreload = status?.HasPreload ?? false,
+                        PreloadCompleted = false,
+                        LocalVersion = localVersion,
+                        RemoteVersion = remoteVersion,
+                        PreloadVersion = status?.PreloadVersion ?? "",
+                        InstallPath = installPath
+                    },
+                    localVersion);
 
                 ConfigHelper.Save(cfg);
             }
@@ -294,7 +299,7 @@ namespace XelLauncher.Helpers
                 LogHelper.LogError(ex, $"Game update committed; status refresh failed ({iconName})");
                 try
                 {
-                    ConfigHelper.Update(cfg => cfg.GameStatusCache.Remove(iconName));
+                    ConfigHelper.Update(cfg => ConfigHelper.InvalidateCompatibleGameStatusCache(cfg, iconName));
                 }
                 catch (Exception cacheError)
                 {

@@ -40,8 +40,13 @@ namespace XelLauncher.Forms
             var pb = new CoverPictureBox
             {
                 Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
-                Bounds = new Rectangle(-2, -2, Width + 4, Height + 4),
+                Bounds = new Rectangle(0, 0, Width, Height),
                 Image = img,
+            };
+            pb.MouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                    _overview?.BeginWindowDrag();
             };
             _coverPictureBox = pb;
             AddBuiltInToolButtons();
@@ -87,6 +92,7 @@ namespace XelLauncher.Forms
             {
                 StretchCoverPictureBox();
                 PositionGameInfoBadge();
+                _overview?.PositionKiriuWindowButtons();
 
                 if (_switchAnimationActive)
                     return;
@@ -111,7 +117,7 @@ namespace XelLauncher.Forms
         private void StretchCoverPictureBox()
         {
             if (_coverPictureBox == null || _coverPictureBox.IsDisposed) return;
-            _coverPictureBox.Bounds = new Rectangle(-2, -2, Width + 4, Height + 4);
+            _coverPictureBox.Bounds = new Rectangle(0, 0, Width, Height);
         }
 
         private static string FindIconResourceFile(string fileName)
@@ -122,8 +128,9 @@ namespace XelLauncher.Forms
             return Path.Combine(AppContext.BaseDirectory, "Resources", fileName);
         }
 
-        private async Task RefreshRemoteCoverAsync()
+        private async Task RefreshRemoteCoverAsync(string iconName = null)
         {
+            var mediaIconName = string.IsNullOrWhiteSpace(iconName) ? _game.IconName : iconName;
             var refreshStarted = false;
             var refreshSucceeded = false;
             try
@@ -131,38 +138,38 @@ namespace XelLauncher.Forms
                 var token = _coverCts.Token;
                 // This check can decode archived images and wait for an archive writer.
                 refreshStarted = await Task.Run(
-                    () => GameCoverCache.TryBeginDailyCoverRefresh(_game.IconName), token);
+                    () => GameCoverCache.TryBeginDailyCoverRefresh(mediaIconName), token);
                 if (!refreshStarted)
                 {
-                    LogHelper.Log($"Client cover daily refresh skipped: {_game.IconName}");
+                    LogHelper.Log($"Client cover daily refresh skipped: {mediaIconName}");
                     return;
                 }
                 if (token.IsCancellationRequested || IsDisposed) return;
                 var service = _service;
                 if (service == null) return;
 
-                LogHelper.Log($"Refreshing client cover: {_game.IconName}");
+                LogHelper.Log($"Refreshing client cover: {mediaIconName}");
                 var imageUrl = await service.GetClientCoverImageUrlAsync(token);
                 if (string.IsNullOrEmpty(imageUrl))
                 {
-                    LogHelper.Log($"Client cover URL empty: {_game.IconName}");
+                    LogHelper.Log($"Client cover URL empty: {mediaIconName}");
                     return;
                 }
 
-                LogHelper.Log($"Client cover URL: {_game.IconName} -> {imageUrl}");
+                LogHelper.Log($"Client cover URL: {mediaIconName} -> {imageUrl}");
 
-                var beforePath = GameCoverCache.GetCachedCoverPath(_game.IconName);
+                var beforePath = GameCoverCache.GetCachedCoverPath(mediaIconName);
                 var beforeWrite = !string.IsNullOrEmpty(beforePath) && File.Exists(beforePath)
                     ? File.GetLastWriteTimeUtc(beforePath)
                     : DateTime.MinValue;
                 var updateResult = await Task.Run(
-                    () => GameCoverCache.UpdateAsync(_game.IconName, imageUrl, ct: token, forceRefresh: true),
+                    () => GameCoverCache.UpdateAsync(mediaIconName, imageUrl, ct: token, forceRefresh: true),
                     token);
                 refreshSucceeded = updateResult.RefreshSucceeded;
                 var imagePath = updateResult.CachePath;
                 if (string.IsNullOrEmpty(imagePath) || _coverCts.IsCancellationRequested)
                 {
-                    LogHelper.Log($"Client cover cache skipped: {_game.IconName}");
+                    LogHelper.Log($"Client cover cache skipped: {mediaIconName}");
                     return;
                 }
                 if (!IsHandleCreated || IsDisposed) return;
@@ -184,13 +191,13 @@ namespace XelLauncher.Forms
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                LogHelper.LogError(ex, $"GamePage.RefreshRemoteCoverAsync({_game.IconName})");
+                LogHelper.LogError(ex, $"GamePage.RefreshRemoteCoverAsync({mediaIconName})");
             }
             finally
             {
                 if (refreshStarted)
                     await Task.Run(() => GameCoverCache.CompleteDailyCoverRefresh(
-                        _game.IconName, refreshSucceeded));
+                        mediaIconName, refreshSucceeded));
             }
         }
 
@@ -224,15 +231,8 @@ namespace XelLauncher.Forms
         {
             if (_coverPictureBox == null || _coverPictureBox.IsDisposed) return;
 
-            _coverFadeActive = true;
-            _coverFadeWatch = Stopwatch.StartNew();
-            _coverFadeTimer ??= new System.Windows.Forms.Timer();
-            _coverFadeTimer.Interval = Math.Max(
-                CoverFadeMinFrameIntervalMs,
-                AnimationFrameHelper.GetFrameInterval(_coverPictureBox));
-            _coverFadeTimer.Tick -= CoverFadeTimer_Tick;
-            _coverFadeTimer.Tick += CoverFadeTimer_Tick;
-            _coverFadeTimer.Start();
+            // Avoid costly per-frame full-window GDI+ alpha blending that causes UI stutter
+            StopCoverFadeAnimation(true);
         }
 
         private void CoverFadeTimer_Tick(object sender, EventArgs e)
@@ -285,6 +285,7 @@ namespace XelLauncher.Forms
             panelLaunch.Location = _launchPanelHome;
             panelLaunch.BringToFront();
             _noticePanel?.BringToFront();
+            _overview?.PositionKiriuWindowButtons();
         }
 
         private void PositionNoticePanel()
@@ -402,12 +403,21 @@ namespace XelLauncher.Forms
             return new Rectangle(x, y, Math.Max(1, width), Math.Max(1, height));
         }
 
+        private int ScaleCoverValue(int value)
+        {
+            int dpi = DeviceDpi > 0 ? DeviceDpi : 96;
+            return Math.Max(1, (int)Math.Round(value * dpi / 96D));
+        }
+
         private Point GetLaunchPanelHome()
         {
             if (panelLaunch == null || _coverPictureBox == null) return Point.Empty;
 
-            int x = _coverPictureBox.Width - panelLaunch.Width - 16;
-            int y = _coverPictureBox.Height - panelLaunch.Height - 12;
+            // Match official Hypergryph Launcher margins: elevated from bottom and inset from right edge.
+            int rightMargin = ScaleCoverValue(44);
+            int bottomMargin = ScaleCoverValue(38);
+            int x = _coverPictureBox.Width - panelLaunch.Width - rightMargin;
+            int y = _coverPictureBox.Height - panelLaunch.Height - bottomMargin;
             return new Point(Math.Max(0, x), Math.Max(0, y));
         }
 
@@ -416,28 +426,30 @@ namespace XelLauncher.Forms
             if (_noticePanel == null || panelLaunch == null || !_noticePanel.HasNoticeContent)
                 return Rectangle.Empty;
 
-            const int left = 28;
-            const int minReadableWidth = 420;
-            const int toolGap = 18;
-            const int collapsedWidth = 190;
-            const int collapsedHeight = 46;
-            const int collapsedGap = 10;
+            int left = ScaleCoverValue(36);
+            int minReadableWidth = ScaleCoverValue(400);
+            int toolGap = ScaleCoverValue(24);
+            int collapsedWidth = ScaleCoverValue(190);
+            int collapsedHeight = ScaleCoverValue(46);
+            int collapsedGap = ScaleCoverValue(12);
+            int topGuard = ScaleCoverValue(24);
+            int bottomMargin = ScaleCoverValue(38);
 
             Rectangle CollapsedHome()
             {
                 int rowY = launchPanelHome == Point.Empty
-                    ? Math.Max(24, (_coverPictureBox?.Height ?? Height) - collapsedHeight - 12)
+                    ? Math.Max(topGuard, (_coverPictureBox?.Height ?? Height) - collapsedHeight - bottomMargin)
                     : launchPanelHome.Y + (panelLaunch.Height - collapsedHeight) / 2;
                 int sameRowRight = launchPanelHome.X - collapsedGap;
                 if (sameRowRight - left >= collapsedWidth)
-                    return new Rectangle(left, Math.Max(24, rowY), collapsedWidth, collapsedHeight);
+                    return new Rectangle(left, Math.Max(topGuard, rowY), collapsedWidth, collapsedHeight);
 
                 int aboveY = launchPanelHome == Point.Empty
                     ? rowY
                     : launchPanelHome.Y - collapsedHeight - collapsedGap;
-                int maxX = (_coverPictureBox?.Width ?? Width) - collapsedWidth - 28;
+                int maxX = (_coverPictureBox?.Width ?? Width) - collapsedWidth - left;
                 int x = Math.Max(0, Math.Min(left, maxX));
-                int y = Math.Max(24, aboveY);
+                int y = Math.Max(topGuard, aboveY);
                 return new Rectangle(x, y, collapsedWidth, collapsedHeight);
             }
 
@@ -448,13 +460,7 @@ namespace XelLauncher.Forms
                 return CollapsedHome();
             }
 
-            int rightLimit = _coverPictureBox?.Width - 28 ?? Width - 28;
-            if (_toolSidebar != null && _toolSidebar.Visible)
-            {
-                var toolHome = GetToolSidebarHome();
-                if (!toolHome.IsEmpty)
-                    rightLimit = Math.Min(rightLimit, toolHome.X - toolGap);
-            }
+            int rightLimit = (_coverPictureBox?.Width ?? Width) - left;
             if (launchPanelHome != Point.Empty)
                 rightLimit = Math.Min(rightLimit, launchPanelHome.X - toolGap);
 
@@ -465,9 +471,10 @@ namespace XelLauncher.Forms
                 return CollapsedHome();
             }
 
-            int noticeHeight = Width < 760 ? 132 : 150;
+            // Match official Hypergryph Launcher notice card proportions & bottom alignment with launch button.
+            int noticeHeight = Width < ScaleCoverValue(760) ? ScaleCoverValue(134) : ScaleCoverValue(152);
             int y = launchPanelHome.Y + panelLaunch.Height - noticeHeight;
-            if (y < 24)
+            if (y < topGuard)
             {
                 _noticePanel.SetCollapsed(true);
                 return CollapsedHome();
@@ -476,7 +483,7 @@ namespace XelLauncher.Forms
             if (_noticePanel.IsCollapsed)
                 _noticePanel.SetCollapsed(false);
 
-            int noticeWidth = Math.Min(660, availableWidth);
+            int noticeWidth = Math.Min(ScaleCoverValue(580), availableWidth);
             return new Rectangle(left, y, noticeWidth, noticeHeight);
         }
 
@@ -540,8 +547,9 @@ namespace XelLauncher.Forms
             };
         }
 
-        private async Task RefreshLauncherNoticeAsync()
+        private async Task RefreshLauncherNoticeAsync(string iconName = null)
         {
+            var mediaIconName = string.IsNullOrWhiteSpace(iconName) ? _game.IconName : iconName;
             var service = _service;
             if (service == null || _noticePanel == null) return;
 
@@ -552,23 +560,23 @@ namespace XelLauncher.Forms
                 if ((content.Banners?.Count ?? 0) == 0 && (content.Notices?.Count ?? 0) == 0)
                     return;
 
-                await GameCoverCache.SaveLauncherNoticeContentAsync(_game.IconName, content, token).ConfigureAwait(false);
+                await GameCoverCache.SaveLauncherNoticeContentAsync(mediaIconName, content, token).ConfigureAwait(false);
 
                 var remoteBanners = content.Banners ?? Array.Empty<LauncherBannerItem>();
                 var banners = new List<NoticeBannerItem>();
                 foreach (var banner in remoteBanners.Take(6))
                 {
-                    var image = GameCoverCache.TryLoadCachedNoticeBanner(_game.IconName, banner.ImageUrl);
+                    var image = GameCoverCache.TryLoadCachedNoticeBanner(mediaIconName, banner.ImageUrl);
                     if (image == null)
                     {
-                        var imagePath = await GameCoverCache.UpdateNoticeBannerAsync(_game.IconName, banner.ImageUrl, token).ConfigureAwait(false);
+                        var imagePath = await GameCoverCache.UpdateNoticeBannerAsync(mediaIconName, banner.ImageUrl, token).ConfigureAwait(false);
                         image = GameCoverCache.TryLoadImage(imagePath);
                     }
                     if (image != null)
                         banners.Add(new NoticeBannerItem(image, banner.JumpUrl ?? "", true));
                 }
 
-                GameCoverCache.CleanupNoticeBanners(_game.IconName, remoteBanners.Take(6).Select(x => x.ImageUrl));
+                GameCoverCache.CleanupNoticeBanners(mediaIconName, remoteBanners.Take(6).Select(x => x.ImageUrl));
                 var notices = CreateNoticeItems(content.Notices);
 
                 if (!IsHandleCreated || IsDisposed || token.IsCancellationRequested) return;
@@ -582,7 +590,7 @@ namespace XelLauncher.Forms
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                LogHelper.LogError(ex, $"GamePage.RefreshLauncherNoticeAsync({_game.IconName})");
+                LogHelper.LogError(ex, $"GamePage.RefreshLauncherNoticeAsync({mediaIconName})");
             }
         }
 

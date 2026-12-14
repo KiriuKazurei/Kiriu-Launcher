@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -13,6 +15,10 @@ namespace XelLauncher.Helpers
             "XELLAUNCHER_CONFIG_DIR";
         private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions { WriteIndented = true };
         private static readonly object SaveLock = new object();
+        private static readonly object CacheLock = new object();
+        private static string _cachedJson;
+        private static DateTime _cachedWriteTimeUtc;
+        private static bool _hasCachedConfig;
 
         public static readonly string ConfigDir = ResolveConfigDirectory();
 
@@ -32,6 +38,23 @@ namespace XelLauncher.Helpers
         {
             try
             {
+                lock (CacheLock)
+                {
+                    if (_hasCachedConfig && File.Exists(ConfigFile))
+                    {
+                        var writeTime = File.GetLastWriteTimeUtc(ConfigFile);
+                        if (writeTime == _cachedWriteTimeUtc && !string.IsNullOrEmpty(_cachedJson))
+                        {
+                            var cloned = JsonSerializer.Deserialize<AppConfig>(_cachedJson);
+                            if (cloned != null)
+                            {
+                                InitializeConfig(cloned);
+                                return cloned;
+                            }
+                        }
+                    }
+                }
+
                 var cfg = ReadConfigWithFallback(
                     out var loadedFromBackup,
                     out var primaryReadError);
@@ -45,12 +68,39 @@ namespace XelLauncher.Helpers
                 }
                 MigrateLegacySecrets(cfg);
                 cfg = ArknightsLinkedClientService.TryRecoverPendingRegistration(cfg);
+
+                UpdateMemoryCache(cfg);
                 return cfg;
             }
             catch (Exception ex)
             {
                 LogHelper.LogError(ex, "ConfigLoad");
                 return new AppConfig();
+            }
+        }
+
+        private static void UpdateMemoryCache(AppConfig cfg)
+        {
+            try
+            {
+                var json = JsonSerializer.Serialize(cfg, JsonOptions);
+                var writeTime = File.Exists(ConfigFile) ? File.GetLastWriteTimeUtc(ConfigFile) : DateTime.MinValue;
+                lock (CacheLock)
+                {
+                    _cachedJson = json;
+                    _cachedWriteTimeUtc = writeTime;
+                    _hasCachedConfig = writeTime != DateTime.MinValue;
+                }
+            }
+            catch { }
+        }
+
+        private static void InvalidateMemoryCache()
+        {
+            lock (CacheLock)
+            {
+                _hasCachedConfig = false;
+                _cachedJson = null;
             }
         }
 
@@ -69,6 +119,7 @@ namespace XelLauncher.Helpers
                 SkylandTokenStorage.NormalizeBeforeSave(cfg);
                 SkportTokenStorage.NormalizeBeforeSave(cfg);
                 WriteConfigAtomic(cfg);
+                UpdateMemoryCache(cfg);
             }
         }
 
@@ -89,6 +140,7 @@ namespace XelLauncher.Helpers
                 SkylandTokenStorage.NormalizeBeforeSave(config);
                 SkportTokenStorage.NormalizeBeforeSave(config);
                 WriteConfigAtomic(config);
+                UpdateMemoryCache(config);
                 return config;
             }
         }
@@ -307,6 +359,7 @@ namespace XelLauncher.Helpers
                        game.AddedManually == false &&
                        string.IsNullOrWhiteSpace(game.RootPath);
             });
+            SyncCompatibleChannelRootPaths(cfg);
             cfg.UpdateState ??= new AppUpdateState();
             cfg.GameStatusCache ??= new();
             cfg.AccountSdkDirectories ??= new();
@@ -461,6 +514,179 @@ namespace XelLauncher.Helpers
                 LogHelper.LogError(ex, "ConfigSharedRootStateMerge");
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Enforces a single shared game root path across all channels in the same
+        /// compatibility group (e.g., Arknights Official and Bilibili share one client root).
+        /// </summary>
+        public static bool SyncCompatibleChannelRootPaths(AppConfig cfg, string preferredIconName = null)
+        {
+            if (cfg?.Games == null || cfg.Games.Count == 0) return false;
+
+            var changed = false;
+            var groups = cfg.Games
+                .Where(g => g != null && !string.IsNullOrWhiteSpace(g.IconName))
+                .Select(g => (Entry: g, Channel: GameChannelCatalog.Get(g.IconName)))
+                .Where(x => x.Channel != null &&
+                            x.Channel.SupportsGameManagement &&
+                            !string.IsNullOrWhiteSpace(x.Channel.ClientCompatibilityGroup))
+                .GroupBy(x => x.Channel.ClientCompatibilityGroup, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var group in groups)
+            {
+                var members = group.ToList();
+                if (members.Count < 2) continue;
+
+                string canonicalPath = null;
+                if (!string.IsNullOrWhiteSpace(preferredIconName))
+                {
+                    var preferred = members.FirstOrDefault(x =>
+                        string.Equals(x.Entry.IconName, preferredIconName, StringComparison.OrdinalIgnoreCase));
+                    if (preferred.Entry != null)
+                        canonicalPath = preferred.Entry.RootPath ?? "";
+                }
+
+                if (canonicalPath == null)
+                {
+                    // Legacy migration: converge divergent or partially empty peer paths to one valid root.
+                    var existingOfficial = members.FirstOrDefault(x =>
+                        string.Equals(x.Channel.Channel, "Official", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(x.Entry.RootPath) &&
+                        Directory.Exists(x.Entry.RootPath));
+                    if (existingOfficial.Entry != null)
+                    {
+                        canonicalPath = existingOfficial.Entry.RootPath;
+                    }
+                    else
+                    {
+                        var existingAny = members.FirstOrDefault(x =>
+                            !string.IsNullOrWhiteSpace(x.Entry.RootPath) &&
+                            Directory.Exists(x.Entry.RootPath));
+                        if (existingAny.Entry != null)
+                        {
+                            canonicalPath = existingAny.Entry.RootPath;
+                        }
+                        else
+                        {
+                            var nonEmptyOfficial = members.FirstOrDefault(x =>
+                                string.Equals(x.Channel.Channel, "Official", StringComparison.OrdinalIgnoreCase) &&
+                                !string.IsNullOrWhiteSpace(x.Entry.RootPath));
+                            canonicalPath = nonEmptyOfficial.Entry?.RootPath
+                                ?? members.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.Entry.RootPath)).Entry?.RootPath
+                                ?? "";
+                        }
+                    }
+                }
+
+                foreach (var member in members)
+                {
+                    if (!SharedRootManager.PathsEqual(member.Entry.RootPath, canonicalPath))
+                    {
+                        member.Entry.RootPath = canonicalPath;
+                        changed = true;
+                    }
+                }
+            }
+
+            return changed;
+        }
+
+        public static void SyncCompatibleGameStatusCache(
+            AppConfig cfg,
+            string sourceIconName,
+            CachedGameStatus status,
+            string localVersion = null)
+        {
+            if (cfg == null || string.IsNullOrWhiteSpace(sourceIconName) || status == null) return;
+            cfg.GameStatusCache ??= new();
+
+            var targetIcons = GetCompatibleGroupIconNames(cfg, sourceIconName);
+            foreach (var iconName in targetIcons)
+            {
+                cfg.GameStatusCache[iconName] = new CachedGameStatus
+                {
+                    IsInstalled = status.IsInstalled,
+                    HasUpdate = status.HasUpdate,
+                    HasPreload = status.HasPreload,
+                    PreloadCompleted = status.PreloadCompleted,
+                    LocalVersion = status.LocalVersion ?? "",
+                    RemoteVersion = status.RemoteVersion ?? "",
+                    PreloadVersion = status.PreloadVersion ?? "",
+                    InstallPath = status.InstallPath ?? ""
+                };
+
+                if (!string.IsNullOrEmpty(localVersion))
+                {
+                    var entry = cfg.Games.Find(g =>
+                        string.Equals(g.IconName, iconName, StringComparison.OrdinalIgnoreCase));
+                    if (entry != null)
+                        entry.LocalVersion = localVersion;
+                }
+            }
+        }
+
+        public static void InvalidateCompatibleGameStatusCache(AppConfig cfg, string sourceIconName)
+        {
+            if (cfg?.GameStatusCache == null || string.IsNullOrWhiteSpace(sourceIconName)) return;
+            foreach (var iconName in GetCompatibleGroupIconNames(cfg, sourceIconName))
+                cfg.GameStatusCache.Remove(iconName);
+        }
+
+        public static bool TryGetSharedGameStatusCache(
+            AppConfig cfg,
+            string iconName,
+            string installPath,
+            out CachedGameStatus cached)
+        {
+            cached = null;
+            if (cfg?.GameStatusCache == null || string.IsNullOrWhiteSpace(iconName)) return false;
+
+            if (cfg.GameStatusCache.TryGetValue(iconName, out var direct) &&
+                (string.IsNullOrWhiteSpace(installPath) || SharedRootManager.PathsEqual(direct.InstallPath, installPath)))
+            {
+                cached = direct;
+                return true;
+            }
+
+            foreach (var peerIcon in GetCompatibleGroupIconNames(cfg, iconName))
+            {
+                if (string.Equals(peerIcon, iconName, StringComparison.OrdinalIgnoreCase)) continue;
+                if (cfg.GameStatusCache.TryGetValue(peerIcon, out var peerCached) &&
+                    (string.IsNullOrWhiteSpace(installPath) || SharedRootManager.PathsEqual(peerCached.InstallPath, installPath)))
+                {
+                    cached = peerCached;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static List<string> GetCompatibleGroupIconNames(AppConfig cfg, string sourceIconName)
+        {
+            var result = new List<string> { sourceIconName };
+            var channel = GameChannelCatalog.Get(sourceIconName);
+            if (channel == null ||
+                !channel.SupportsGameManagement ||
+                string.IsNullOrWhiteSpace(channel.ClientCompatibilityGroup) ||
+                cfg?.Games == null)
+            {
+                return result;
+            }
+
+            foreach (var game in cfg.Games)
+            {
+                if (game == null || string.IsNullOrWhiteSpace(game.IconName)) continue;
+                var peer = GameChannelCatalog.Get(game.IconName);
+                if (peer == null || !peer.SupportsGameManagement) continue;
+                if (!string.Equals(peer.ClientCompatibilityGroup, channel.ClientCompatibilityGroup, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!result.Contains(game.IconName, StringComparer.OrdinalIgnoreCase))
+                    result.Add(game.IconName);
+            }
+
+            return result;
         }
 
         private static void MigrateLegacySecrets(AppConfig cfg)

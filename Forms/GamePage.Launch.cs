@@ -16,7 +16,9 @@ namespace XelLauncher.Forms
     public partial class GamePage : UserControl
     {
         private bool _isGameRunning;
+        private string _lastPlaytimeSummaryText;
         private Task _gameRunningCheck = Task.CompletedTask;
+        private int _gameRunningCheckVersion = -1;
 
         private static async Task RestoreLauncherAfterGameExitAsync(
             Process process, Overview overview)
@@ -37,7 +39,7 @@ namespace XelLauncher.Forms
 
         private void InitializeGameRunningMonitor()
         {
-            var timer = new System.Windows.Forms.Timer { Interval = 1000 };
+            var timer = new System.Windows.Forms.Timer { Interval = 2000 };
             timer.Tick += (s, e) => _ = UpdateGameRunningStateAsync();
             HandleCreated += (s, e) =>
             {
@@ -49,32 +51,47 @@ namespace XelLauncher.Forms
 
         private Task UpdateGameRunningStateAsync()
         {
-            // A slow disk or process query must not queue another probe every second.
-            if (!_gameRunningCheck.IsCompleted) return _gameRunningCheck;
             if (IsDisposed || Disposing || GameStart.IsDisposed) return Task.CompletedTask;
-            return _gameRunningCheck = UpdateGameRunningStateCoreAsync();
+            int switchVersion = Volatile.Read(ref _channelSwitchVersion);
+            // A slow disk or process query must not queue another probe for the same channel,
+            // but an in-place channel switch must not reuse a stale channel's check.
+            if (!_gameRunningCheck.IsCompleted && _gameRunningCheckVersion == switchVersion)
+                return _gameRunningCheck;
+
+            _gameRunningCheckVersion = switchVersion;
+            return _gameRunningCheck = UpdateGameRunningStateCoreAsync(switchVersion);
         }
 
-        private async Task UpdateGameRunningStateCoreAsync()
+        private async Task UpdateGameRunningStateCoreAsync(int switchVersion)
         {
             try
             {
                 var token = _coverCts.Token;
+                var targetIconName = _game.IconName;
+                var rootPath = GetConfiguredGamePath();
                 var running = await Task.Run(() =>
                 {
-                    var launchDirectory = GetExpectedGameLaunchDirectory();
+                    var launchDirectory = GetExpectedGameLaunchDirectory(targetIconName, rootPath);
                     using var process = GameLauncher.FindRunningGameProcess(
                         launchDirectory,
-                        GameChannelCatalog.IsFamily(_game.IconName, GameFamily.Endfield));
+                        GameChannelCatalog.IsFamily(targetIconName, GameFamily.Endfield));
                     return process != null;
                 }, token);
 
-                if (token.IsCancellationRequested || IsDisposed || Disposing || GameStart.IsDisposed)
+                if (!IsCurrentChannelCheck(switchVersion, token) || GameStart.IsDisposed)
                     return;
-                if (_gameDataPanel != null)
+                if (_gameDataPanel != null && !_gameDataPanel.IsDisposed)
                 {
-
-                    _gameDataPanel.SetSummary(GamePlaytime.GetText(GameChannelCatalog.Get(_game.IconName).GameId));
+                    var channel = GameChannelCatalog.Get(targetIconName);
+                    if (channel != null)
+                    {
+                        var summary = GamePlaytime.GetText(channel.GameId);
+                        if (!string.Equals(summary, _lastPlaytimeSummaryText, StringComparison.Ordinal))
+                        {
+                            _lastPlaytimeSummaryText = summary;
+                            _gameDataPanel.SetSummary(summary);
+                        }
+                    }
                 }
                 if (_isGameRunning == running) return;
                 _isGameRunning = running;
@@ -83,9 +100,11 @@ namespace XelLauncher.Forms
             catch { return; }
         }
 
-        private string GetExpectedGameLaunchDirectory()
+        private string GetExpectedGameLaunchDirectory() =>
+            GetExpectedGameLaunchDirectory(_game.IconName, GetConfiguredGamePath());
+
+        private static string GetExpectedGameLaunchDirectory(string targetIconName, string rootPath)
         {
-            var rootPath = GetConfiguredGamePath();
             if (string.IsNullOrWhiteSpace(rootPath)) return rootPath;
 
             try
@@ -95,7 +114,7 @@ namespace XelLauncher.Forms
 
                 var resolution = SharedRootManager.Resolve(
                     cfg,
-                    _game.IconName,
+                    targetIconName,
                     rootPath,
                     detectBaseChannel: false,
                     out _);
@@ -131,48 +150,80 @@ namespace XelLauncher.Forms
         private static string CloseGameClientMessage =>
             Localizer.GetRequiredString("App.Game.CloseClientBeforeSwitch");
 
-        private async Task<bool> CheckGameStatusAsync()
+        private async Task<bool> CheckGameStatusAsync(bool skipVisualMediaRefresh = false)
         {
-            if (!SupportsGameManagement)
-            {
-                try
-                {
-                    var path = GetConfiguredGamePath();
-                    if (!string.IsNullOrWhiteSpace(path))
-                        await Task.Run(() => SharedRootManager.ResolveAndPersist(
-                            _game.IconName, path, detectBaseChannel: true));
-                    if (IsHandleCreated && !IsDisposed)
-                        BeginInvoke(() => RefreshGameInfoBadge());
-                    return true;
-                }
-                catch { return false; }
-            }
-            try { _service = new EndfieldService(_game.IconName); }
-            catch { return false; }
-
-            _ = RefreshRemoteCoverAsync();
-            _ = RefreshLauncherNoticeAsync();
+            int maintenanceVersion = Volatile.Read(ref _maintenanceVersion);
+            string targetIconName = _game.IconName;
+            string fallbackRootPath = _game.RootPath;
+            bool supportsGameManagement = SupportsGameManagement;
+            var statusCts = BeginChannelStatusCts();
+            var token = statusCts.Token;
+            _maintenanceCheckInFlight = true;
 
             try
             {
+                if (!supportsGameManagement)
+                {
+                    var unmanagedPath = GetConfiguredGamePath();
+                    _maintenanceRootPath = unmanagedPath;
+                    if (!string.IsNullOrWhiteSpace(unmanagedPath))
+                        await Task.Run(() => SharedRootManager.ResolveAndPersist(
+                            targetIconName, unmanagedPath, detectBaseChannel: true), token);
+                    if (IsCurrentMaintenanceCheck(maintenanceVersion, token))
+                    {
+                        _hasVerifiedMaintenanceState = !string.IsNullOrWhiteSpace(unmanagedPath);
+                        if (IsHandleCreated)
+                            BeginInvoke(() =>
+                            {
+                                if (!IsCurrentMaintenanceCheck(maintenanceVersion, token)) return;
+                                RefreshGameInfoBadge();
+                            });
+                        return true;
+                    }
+                    return false;
+                }
+
+                if (!skipVisualMediaRefresh)
+                {
+                    try
+                    {
+                        _service ??= new EndfieldService(targetIconName);
+                    }
+                    catch { }
+
+                    if (_service != null)
+                    {
+                        _ = RefreshRemoteCoverAsync(targetIconName);
+                        _ = RefreshLauncherNoticeAsync(targetIconName);
+                    }
+                }
+
                 var currentPath = GetConfiguredGamePath();
+                _maintenanceRootPath = currentPath;
                 if (_gameState == GameState.Repairing || GameRepairManager.IsRepairing(currentPath))
                 {
+                    if (!IsCurrentMaintenanceCheck(maintenanceVersion, token)) return false;
                     _repairingPath = currentPath;
                     _gameState = GameState.Repairing;
+                    _hasVerifiedMaintenanceState = true;
                     if (IsHandleCreated)
-                        BeginInvoke(() => RefreshGameStartButton());
+                        BeginInvoke(() =>
+                        {
+                            if (!IsCurrentMaintenanceCheck(maintenanceVersion, token)) return;
+                            RefreshGameStartButton();
+                        });
                     return true;
                 }
 
                 var cfg = ConfigHelper.Load();
-                var entry = cfg.Games.Find(g => g.IconName == _game.IconName);
-                string path = entry?.RootPath ?? _game.RootPath;
+                var entry = cfg.Games.Find(g => g.IconName == targetIconName);
+                string path = entry?.RootPath ?? fallbackRootPath;
+                _maintenanceRootPath = path;
                 if (string.IsNullOrEmpty(path)) return false;
-                var token = _coverCts.Token;
+
                 var operationTarget = await Task.Run(() => SharedRootManager.ResolveMaintenanceTarget(
-                    _game.IconName, path, allowUninstalledTarget: true), token);
-                if (token.IsCancellationRequested || IsDisposed) return false;
+                    targetIconName, path, allowUninstalledTarget: true), token);
+                if (!IsCurrentMaintenanceCheck(maintenanceVersion, token)) return false;
                 var effectiveIconName = operationTarget.EffectiveIconName;
 
                 var activeUpdate = GameUpdateManager.Find(path);
@@ -180,34 +231,48 @@ namespace XelLauncher.Forms
                 {
                     _activeUpdate = activeUpdate;
                     _gameState = activeUpdate.IsCancellationRequested ? GameState.Paused : GameState.Downloading;
+                    _hasVerifiedMaintenanceState = true;
                     if (IsHandleCreated)
-                        BeginInvoke(() => RefreshGameStartButton());
+                        BeginInvoke(() =>
+                        {
+                            if (!IsCurrentMaintenanceCheck(maintenanceVersion, token)) return;
+                            RefreshGameStartButton();
+                        });
                     return true;
                 }
 
                 if (GameUpdateManager.IsPaused(path))
                 {
                     _gameState = GameState.Paused;
+                    _hasVerifiedMaintenanceState = true;
                     if (IsHandleCreated)
-                        BeginInvoke(() => RefreshGameStartButton());
+                        BeginInvoke(() =>
+                        {
+                            if (!IsCurrentMaintenanceCheck(maintenanceVersion, token)) return;
+                            RefreshGameStartButton();
+                        });
                     return true;
                 }
-
 
                 var status = await Task.Run(async () =>
                 {
                     using var statusService = new EndfieldService(effectiveIconName);
                     return await statusService.CheckStatusAsync(path, token).ConfigureAwait(false);
                 }, token);
-                if (status == null || token.IsCancellationRequested || IsDisposed) return false;
+                if (status == null || !IsCurrentMaintenanceCheck(maintenanceVersion, token)) return false;
 
                 activeUpdate = GameUpdateManager.Find(path);
                 if (activeUpdate != null)
                 {
                     _activeUpdate = activeUpdate;
                     _gameState = activeUpdate.IsCancellationRequested ? GameState.Paused : GameState.Downloading;
+                    _hasVerifiedMaintenanceState = true;
                     if (IsHandleCreated)
-                        BeginInvoke(() => RefreshGameStartButton());
+                        BeginInvoke(() =>
+                        {
+                            if (!IsCurrentMaintenanceCheck(maintenanceVersion, token)) return;
+                            RefreshGameStartButton();
+                        });
                     return true;
                 }
                 // Same-version recovery or an explicit verification request can
@@ -216,7 +281,6 @@ namespace XelLauncher.Forms
                 var hasPreload = status.IsInstalled &&
                                  !hasUpdate &&
                                  status.HasPreload;
-                cfg.GameStatusCache.TryGetValue(_game.IconName, out var previousCached);
                 var preloadVersion = status.PreloadVersion ?? "";
                 var preloadCompleted = hasPreload &&
                                        IsPreloadCompletedForPath(cfg.GameStatusCache.Values, path, preloadVersion);
@@ -226,37 +290,50 @@ namespace XelLauncher.Forms
                            : hasUpdate           ? GameState.HasUpdate
                            : hasPreload          ? GameState.HasPreload
                                                  : GameState.Ready;
+                _hasVerifiedMaintenanceState = true;
+
+                var cachedStatus = new CachedGameStatus
+                {
+                    IsInstalled = status.IsInstalled,
+                    HasUpdate = hasUpdate,
+                    HasPreload = hasPreload,
+                    PreloadCompleted = preloadCompleted,
+                    LocalVersion = status.LocalVersion ?? "",
+                    RemoteVersion = status.RemoteVersion ?? "",
+                    PreloadVersion = preloadVersion,
+                    InstallPath = path
+                };
 
                 // Disk flushes and config lock contention must not block the UI.
                 await Task.Run(() => ConfigHelper.Update(cfgToUpdate =>
                 {
-                    cfgToUpdate.GameStatusCache[_game.IconName] = new CachedGameStatus
-                    {
-                        IsInstalled = status.IsInstalled,
-                        HasUpdate = hasUpdate,
-                        HasPreload = hasPreload,
-                        PreloadCompleted = preloadCompleted,
-                        LocalVersion = status.LocalVersion ?? "",
-                        RemoteVersion = status.RemoteVersion ?? "",
-                        PreloadVersion = preloadVersion,
-                        InstallPath = path
-                    };
-                    var entryToUpdate = cfgToUpdate.Games.Find(g => g.IconName == _game.IconName);
-                    if (entryToUpdate != null && !string.IsNullOrEmpty(status.LocalVersion))
-                        entryToUpdate.LocalVersion = status.LocalVersion;
+                    if (!IsCurrentMaintenanceCheck(maintenanceVersion, token)) return;
+                    ConfigHelper.SyncCompatibleGameStatusCache(
+                        cfgToUpdate,
+                        targetIconName,
+                        cachedStatus,
+                        status.LocalVersion);
                 }), token);
-                if (token.IsCancellationRequested || IsDisposed) return false;
+                if (!IsCurrentMaintenanceCheck(maintenanceVersion, token)) return false;
 
                 if (IsHandleCreated)
                     BeginInvoke(() =>
                     {
+                        if (!IsCurrentMaintenanceCheck(maintenanceVersion, token)) return;
                         RefreshGameStartButton();
                         RefreshGameInfoBadge();
                     });
 
                 return true;
             }
+            catch (OperationCanceledException) { return false; }
             catch { return false; }
+            finally
+            {
+                if (Volatile.Read(ref _maintenanceVersion) == maintenanceVersion)
+                    _maintenanceCheckInFlight = false;
+                ReleaseChannelStatusCts(statusCts);
+            }
         }
 
         private void RefreshGameStartButton()
@@ -1016,6 +1093,7 @@ namespace XelLauncher.Forms
                     try
                     {
                         LinkedClientPolicy.UpdatePath(cfg2, e2, path);
+                        ConfigHelper.SyncCompatibleChannelRootPaths(cfg2, _game.IconName);
                     }
                     catch (InvalidOperationException ex)
                     {
@@ -1026,23 +1104,28 @@ namespace XelLauncher.Forms
                     if (!executableExists)
                     {
                         e2.LocalVersion = "";
-                        cfg2.GameStatusCache[_game.IconName] = new CachedGameStatus
-                        {
-                            IsInstalled = false,
-                            HasUpdate = false,
-                            HasPreload = false,
-                            PreloadCompleted = false,
-                            LocalVersion = "",
-                            RemoteVersion = "",
-                            PreloadVersion = "",
-                            InstallPath = path
-                        };
+                        ConfigHelper.SyncCompatibleGameStatusCache(
+                            cfg2,
+                            _game.IconName,
+                            new CachedGameStatus
+                            {
+                                IsInstalled = false,
+                                HasUpdate = false,
+                                HasPreload = false,
+                                PreloadCompleted = false,
+                                LocalVersion = "",
+                                RemoteVersion = "",
+                                PreloadVersion = "",
+                                InstallPath = path
+                            });
                     }
 
                     ConfigHelper.Save(cfg2);
                 }
 
                 _game.RootPath = path;
+                _maintenanceRootPath = path;
+                _hasVerifiedMaintenanceState = false;
                 if (!executableExists)
                 {
                     _game.LocalVersion = "";

@@ -31,7 +31,7 @@ namespace XelLauncher.Forms
                 var entry = config.Games.FirstOrDefault(game => game.IconName == _game.IconName);
                 localVersion = entry?.LocalVersion ?? "";
                 if (string.IsNullOrWhiteSpace(localVersion) &&
-                    config.GameStatusCache.TryGetValue(_game.IconName, out var cached))
+                    ConfigHelper.TryGetSharedGameStatusCache(config, _game.IconName, entry?.RootPath, out var cached))
                 {
                     localVersion = cached.LocalVersion ?? "";
                 }

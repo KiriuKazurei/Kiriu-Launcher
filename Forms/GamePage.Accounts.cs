@@ -15,8 +15,29 @@ namespace XelLauncher.Forms
 {
     public partial class GamePage : UserControl
     {
+        private string _loadedAccountIconName;
+
         private bool IsAccountGame =>
             GameChannelCatalog.Get(_game?.IconName)?.SupportsAccountSwitch == true;
+
+        private void RefreshChannelAccountControls()
+        {
+            if (!IsAccountGame)
+            {
+                btnAccountManage.Visible = false;
+                accountSelect.Visible = false;
+                ApplyLaunchPanelLayout();
+                return;
+            }
+
+            if (accountSelect.Items.Count == 0 ||
+                !string.Equals(_loadedAccountIconName, _game?.IconName, StringComparison.OrdinalIgnoreCase))
+            {
+                LoadAccountSelect();
+            }
+
+            UpdateAccountControlsVisibility();
+        }
 
         private void UpdateAccountControlsVisibility()
         {
@@ -31,6 +52,7 @@ namespace XelLauncher.Forms
 
         public void LoadAccountSelect()
         {
+            _loadedAccountIconName = _game?.IconName;
             var cfg = ConfigHelper.Load();
             accountSelect.Items.Clear();
 

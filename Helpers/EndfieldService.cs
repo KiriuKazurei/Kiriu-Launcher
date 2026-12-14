@@ -48,6 +48,7 @@ namespace XelLauncher.Helpers
 
         public EndfieldService(string iconName)
         {
+            PluginDnsResolver.Configure();
             _iconName = iconName;
             _preset = GameChannelCatalog.CreatePreset(iconName);
         }
@@ -58,14 +59,21 @@ namespace XelLauncher.Helpers
         /// </summary>
         public async Task<GameStatus?> CheckStatusAsync(string installPath, CancellationToken ct = default)
         {
+            ct.ThrowIfCancellationRequested();
+
             var manager = _preset.GameManager;
             if (manager == null) return null;
 
             manager.SetGamePath(installPath);
+            ct.ThrowIfCancellationRequested();
 
             var cancelToken = Guid.NewGuid();
+            using var cancelRegistration = ct.Register(() => TryCancelPluginToken(cancelToken));
+            ct.ThrowIfCancellationRequested();
+
             manager.InitAsync(in cancelToken, out var initResult);
             int result = await initResult.AsTask<int>().ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
 
             if (result != 0) return null;
 

@@ -67,13 +67,27 @@ public partial class GamePage
     {
         if (_gameDataPanel == null || _gameDataPanel.IsDisposed || _coverPictureBox == null) return;
         int margin = (int)Math.Round(14 * _gameDataPanel.DeviceDpi / 96F);
+        int topButtonsReserve = (int)Math.Round(162 * _gameDataPanel.DeviceDpi / 96F);
         int offset = (int)Math.Round((_gameDataPanel.Height + margin) * _switchAnimationProgress);
         _gameDataPanel.Location = new Point(
-            Math.Max(0, _coverPictureBox.ClientSize.Width - _gameDataPanel.Width - margin), margin - offset);
+            Math.Max(margin, _coverPictureBox.ClientSize.Width - _gameDataPanel.Width - topButtonsReserve), margin - offset);
     }
     private string GetDashboardTokenKey() => SkylandService.DashboardTokenKey(SkylandTokenStorage.GetTokens(ConfigHelper.Load()));
     private bool IsCurrentDashboardRequest(int version, CancellationToken token) =>
         !token.IsCancellationRequested && !IsDisposed && !_gameDataPanel.IsDisposed && version == _gameDataVersion;
+
+    private void RefreshChannelDataPanel()
+    {
+        if (_gameDataPanel == null || _gameDataPanel.IsDisposed) return;
+
+        _gameDataCts?.Cancel();
+        _gameDataVersion++;
+        _gameDataLoading = false;
+        _gameDataSelectedUid = null;
+
+        if (_gameDataPanel.Visible && _gameDataPanel.IsExpanded)
+            _ = RefreshGameDashboardAsync(force: false);
+    }
 
     private async Task RefreshGameDashboardAsync(bool force = false)
     {

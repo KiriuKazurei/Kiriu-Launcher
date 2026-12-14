@@ -16,8 +16,13 @@ namespace XelLauncher.Forms
 {
     public partial class GamePage : UserControl
     {
-        private readonly GameEntry _game;
+        private GameEntry _game;
         private readonly Overview _overview;
+        private int _channelSwitchVersion;
+        private int _maintenanceVersion;
+        private string _maintenanceRootPath;
+        private bool _hasVerifiedMaintenanceState;
+        private bool _maintenanceCheckInFlight;
 
         private AntdUI.Button btnArknightsWiki;
         private AntdUI.Button btnAccountManage;
@@ -42,6 +47,7 @@ namespace XelLauncher.Forms
         private bool _coverAccentPaletteValid;
         private (Color Primary, Color PrimaryHover, Color PrimaryActive, Color Muted, Color MutedHover, Color MutedActive, Color Danger, Color DangerHover, Color Text) _coverAccentPalette;
         private readonly CancellationTokenSource _coverCts = new();
+        private CancellationTokenSource _channelStatusCts;
         private const int SwitchAnimationDurationMs = 360;
         private const int SwitchAnimationMinFrameIntervalMs = 7;
         private const int CoverFadeDurationMs = 420;
@@ -76,7 +82,7 @@ namespace XelLauncher.Forms
             Dock = DockStyle.Fill;
             Margin = Padding.Empty;
             Padding = Padding.Empty;
-            BackColor = Color.Black;
+            BackColor = Color.FromArgb(12, 13, 16);
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer |
@@ -95,6 +101,169 @@ namespace XelLauncher.Forms
             ApplyCachedGameStatus();
 
             _ = CheckGameStatusAsync();
+        }
+
+        internal bool CanSwitchInPlaceTo(GameEntry target)
+        {
+            if (target == null || _game == null || IsDisposed) return false;
+            var currentChannel = GameChannelCatalog.Get(_game.IconName);
+            var targetChannel = GameChannelCatalog.Get(target.IconName);
+            if (currentChannel == null || targetChannel == null) return false;
+
+            // Arknights Official <-> Bilibili share the exact same cover, notices, and toolbars;
+            // switch in place without recreating any UI controls or repainting the background.
+            return currentChannel.Family == GameFamily.Arknights &&
+                   targetChannel.Family == GameFamily.Arknights &&
+                   currentChannel.SupportsGameManagement == targetChannel.SupportsGameManagement;
+        }
+
+        internal void SwitchGameEntryInPlace(GameEntry newGame)
+        {
+            if (newGame == null || IsDisposed) return;
+
+            var previousGame = _game;
+            var cfg = ConfigHelper.Load();
+            string previousPath = ResolveConfiguredPath(cfg, previousGame);
+            string nextPath = ResolveConfiguredPath(cfg, newGame);
+            string previousLaunchDirectory = GetExpectedGameLaunchDirectory(previousGame?.IconName, previousPath);
+            string nextLaunchDirectory = GetExpectedGameLaunchDirectory(newGame.IconName, nextPath);
+
+            bool reuseMaintenance = CanReuseSharedMaintenanceState(previousGame, newGame, previousPath, nextPath);
+
+            _game = newGame;
+            if (!string.IsNullOrEmpty(nextPath))
+                _game.RootPath = nextPath;
+
+            Interlocked.Increment(ref _channelSwitchVersion);
+
+            if (!reuseMaintenance)
+            {
+                Interlocked.Increment(ref _maintenanceVersion);
+                CancelCurrentChannelStatusCheck();
+                _maintenanceCheckInFlight = false;
+                _hasVerifiedMaintenanceState = false;
+                _maintenanceRootPath = nextPath;
+
+                _activeUpdate = null;
+                _repairingPath = null;
+                _preloadRunning = false;
+                _preloadCompleted = false;
+                _gameState = GameState.Unknown;
+                ApplyCachedGameStatus();
+            }
+
+            // Refresh only channel-bound UI state: target badge, accounts, dashboard role, and launch target.
+            RefreshGameInfoBadge();
+            RefreshChannelAccountControls();
+            RefreshChannelDataPanel();
+
+            bool launchDirectoryChanged = !SharedRootManager.PathsEqual(previousLaunchDirectory, nextLaunchDirectory);
+            if (launchDirectoryChanged)
+                _isGameRunning = false;
+
+            RefreshGameStartButton();
+            _ = UpdateGameRunningStateAsync();
+
+            if (!reuseMaintenance)
+                _ = CheckGameStatusAsync(skipVisualMediaRefresh: true);
+        }
+
+        private static string ResolveConfiguredPath(AppConfig cfg, GameEntry game)
+        {
+            if (game == null) return "";
+            var entry = cfg?.Games?.Find(g => string.Equals(g.IconName, game.IconName, StringComparison.OrdinalIgnoreCase));
+            return entry?.RootPath ?? game.RootPath ?? "";
+        }
+
+        private bool CanReuseSharedMaintenanceState(
+            GameEntry previousGame,
+            GameEntry newGame,
+            string previousPath,
+            string nextPath)
+        {
+            if (previousGame == null || newGame == null) return false;
+
+            var prevChannel = GameChannelCatalog.Get(previousGame.IconName);
+            var nextChannel = GameChannelCatalog.Get(newGame.IconName);
+            if (prevChannel == null || nextChannel == null) return false;
+            if (!prevChannel.SupportsGameManagement || !nextChannel.SupportsGameManagement) return false;
+            if (string.IsNullOrWhiteSpace(prevChannel.ClientCompatibilityGroup) ||
+                !string.Equals(prevChannel.ClientCompatibilityGroup, nextChannel.ClientCompatibilityGroup, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(previousPath) ||
+                string.IsNullOrWhiteSpace(nextPath) ||
+                !SharedRootManager.PathsEqual(previousPath, nextPath))
+            {
+                return false;
+            }
+
+            bool hasActiveOrVerifiedState =
+                _hasVerifiedMaintenanceState ||
+                _maintenanceCheckInFlight ||
+                _activeUpdate != null ||
+                !string.IsNullOrEmpty(_repairingPath) ||
+                _preloadRunning;
+            if (!hasActiveOrVerifiedState) return false;
+
+            return string.IsNullOrWhiteSpace(_maintenanceRootPath) ||
+                   SharedRootManager.PathsEqual(_maintenanceRootPath, nextPath);
+        }
+
+        private bool IsCurrentMaintenanceCheck(int maintenanceVersion, CancellationToken token)
+        {
+            return !token.IsCancellationRequested &&
+                   !IsDisposed &&
+                   !Disposing &&
+                   Volatile.Read(ref _maintenanceVersion) == maintenanceVersion;
+        }
+
+        private CancellationTokenSource BeginChannelStatusCts()
+        {
+            CancellationTokenSource next;
+            try
+            {
+                next = CancellationTokenSource.CreateLinkedTokenSource(_coverCts.Token);
+            }
+            catch (ObjectDisposedException)
+            {
+                next = new CancellationTokenSource();
+                next.Cancel();
+            }
+
+            var previous = Interlocked.Exchange(ref _channelStatusCts, next);
+            if (previous != null)
+            {
+                try { previous.Cancel(); } catch (ObjectDisposedException) { }
+            }
+
+            return next;
+        }
+
+        private void CancelCurrentChannelStatusCheck()
+        {
+            var current = Interlocked.Exchange(ref _channelStatusCts, null);
+            if (current != null)
+            {
+                try { current.Cancel(); } catch (ObjectDisposedException) { }
+            }
+        }
+
+        private void ReleaseChannelStatusCts(CancellationTokenSource cts)
+        {
+            if (cts == null) return;
+            Interlocked.CompareExchange(ref _channelStatusCts, null, cts);
+            try { cts.Dispose(); } catch { }
+        }
+
+        private bool IsCurrentChannelCheck(int switchVersion, CancellationToken token)
+        {
+            return !token.IsCancellationRequested &&
+                   !IsDisposed &&
+                   !Disposing &&
+                   Volatile.Read(ref _channelSwitchVersion) == switchVersion;
         }
 
         internal Control GetServerPayloadNotificationHost()
@@ -138,8 +307,7 @@ namespace XelLauncher.Forms
                     }
                 }
 
-                if (cfg.GameStatusCache.TryGetValue(_game.IconName, out var cached) &&
-                    IsSameInstallPath(cached.InstallPath, path))
+                if (ConfigHelper.TryGetSharedGameStatusCache(cfg, _game.IconName, path, out var cached))
                 {
                     var hasUpdate = cached.HasUpdate;
                     var hasPreload = !hasUpdate && cached.HasPreload;

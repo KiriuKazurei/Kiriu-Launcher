@@ -19,8 +19,11 @@ namespace XelLauncher.Forms
         {
             if (disposing)
             {
+                CancelCurrentChannelStatusCheck();
                 try { _coverCts.Cancel(); } catch { }
                 _coverCts.Dispose();
+                try { _service?.Dispose(); } catch { }
+                _service = null;
                 StopCoverFadeAnimation(false);
                 _coverFadeTimer?.Dispose();
                 _coverFadeTimer = null;
@@ -53,54 +56,73 @@ namespace XelLauncher.Forms
 
             try
             {
-                var bitmap = image as Bitmap;
-                bool ownsBitmap = bitmap == null;
-                bitmap ??= new Bitmap(image);
-                try
+                // Downscale to a tiny 48x32 sample bitmap and read via LockBits once,
+                // avoiding thousands of slow GDI+ Bitmap.GetPixel P/Invoke calls (~120ms -> <0.5ms).
+                const int sampleW = 48;
+                const int sampleH = 32;
+                using var sample = new Bitmap(sampleW, sampleH, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(sample))
                 {
-                int step = Math.Max(4, Math.Min(bitmap.Width, bitmap.Height) / 90);
-                var buckets = new Dictionary<int, ColorBucket>();
-
-                int startY = bitmap.Height / 4;
-                for (int y = startY; y < bitmap.Height; y += step)
-                {
-                    for (int x = 0; x < bitmap.Width; x += step)
-                    {
-                        var color = bitmap.GetPixel(x, y);
-                        if (color.A < 48) continue;
-
-                        float saturation = color.GetSaturation();
-                        float brightness = color.GetBrightness();
-                        if (saturation < 0.12F || brightness < 0.22F || brightness > 0.86F) continue;
-
-                        float hue = color.GetHue();
-                        float warmDistance = Math.Min(Math.Abs(hue - 34F), 360F - Math.Abs(hue - 34F));
-                        float warmBias = Math.Max(0F, 1F - warmDistance / 58F);
-                        float mutedBias = 1F - Math.Min(1F, Math.Abs(saturation - 0.36F) / 0.42F);
-                        float centerBias = 1F - Math.Min(1F, Math.Abs(brightness - 0.56F) / 0.44F);
-                        float lowerBias = 0.75F + 0.25F * y / bitmap.Height;
-                        float rightBias = x > bitmap.Width * 0.55F ? 1.12F : 1F;
-                        float saturatedPenalty = saturation > 0.68F ? 0.52F : 1F;
-                        float score = (0.35F + warmBias * 2.4F + mutedBias * 0.95F + centerBias * 0.65F)
-                            * lowerBias * rightBias * saturatedPenalty;
-
-                        int key = (color.R / 32 << 10) | (color.G / 32 << 5) | (color.B / 32);
-                        buckets.TryGetValue(key, out var bucket);
-                        bucket.Add(color, score);
-                        buckets[key] = bucket;
-                    }
+                    g.InterpolationMode = InterpolationMode.Low;
+                    g.CompositingQuality = CompositingQuality.HighSpeed;
+                    g.DrawImage(image, 0, 0, sampleW, sampleH);
                 }
 
-                if (buckets.Count == 0) return Color.FromArgb(190, 160, 126);
+                var rect = new Rectangle(0, 0, sampleW, sampleH);
+                var data = sample.LockBits(rect, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                try
+                {
+                    int byteCount = Math.Abs(data.Stride) * sampleH;
+                    var buffer = new byte[byteCount];
+                    System.Runtime.InteropServices.Marshal.Copy(data.Scan0, buffer, 0, byteCount);
 
-                var best = buckets.Values
-                    .OrderByDescending(x => x.Score * Math.Sqrt(Math.Max(1, x.Count)))
-                    .First();
-                return best.ToColor();
+                    var buckets = new Dictionary<int, ColorBucket>();
+                    int startY = sampleH / 4;
+                    for (int y = startY; y < sampleH; y++)
+                    {
+                        int rowOffset = y * data.Stride;
+                        for (int x = 0; x < sampleW; x++)
+                        {
+                            int idx = rowOffset + x * 4;
+                            byte b = buffer[idx];
+                            byte gr = buffer[idx + 1];
+                            byte r = buffer[idx + 2];
+                            byte a = buffer[idx + 3];
+                            if (a < 48) continue;
+
+                            var color = Color.FromArgb(a, r, gr, b);
+                            float saturation = color.GetSaturation();
+                            float brightness = color.GetBrightness();
+                            if (saturation < 0.12F || brightness < 0.22F || brightness > 0.86F) continue;
+
+                            float hue = color.GetHue();
+                            float warmDistance = Math.Min(Math.Abs(hue - 34F), 360F - Math.Abs(hue - 34F));
+                            float warmBias = Math.Max(0F, 1F - warmDistance / 58F);
+                            float mutedBias = 1F - Math.Min(1F, Math.Abs(saturation - 0.36F) / 0.42F);
+                            float centerBias = 1F - Math.Min(1F, Math.Abs(brightness - 0.56F) / 0.44F);
+                            float lowerBias = 0.75F + 0.25F * y / sampleH;
+                            float rightBias = x > sampleW * 0.55F ? 1.12F : 1F;
+                            float saturatedPenalty = saturation > 0.68F ? 0.52F : 1F;
+                            float score = (0.35F + warmBias * 2.4F + mutedBias * 0.95F + centerBias * 0.65F)
+                                * lowerBias * rightBias * saturatedPenalty;
+
+                            int key = (r / 32 << 10) | (gr / 32 << 5) | (b / 32);
+                            buckets.TryGetValue(key, out var bucket);
+                            bucket.Add(color, score);
+                            buckets[key] = bucket;
+                        }
+                    }
+
+                    if (buckets.Count == 0) return Color.FromArgb(190, 160, 126);
+
+                    var best = buckets.Values
+                        .OrderByDescending(x => x.Score * Math.Sqrt(Math.Max(1, x.Count)))
+                        .First();
+                    return best.ToColor();
                 }
                 finally
                 {
-                    if (ownsBitmap) bitmap.Dispose();
+                    sample.UnlockBits(data);
                 }
             }
             catch
