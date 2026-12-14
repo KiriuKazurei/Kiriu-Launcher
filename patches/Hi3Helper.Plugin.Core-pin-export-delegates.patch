@@ -1,0 +1,73 @@
+diff --git a/SharedStatic.cs b/SharedStatic.cs
+index 725ee89..e8efaf7 100644
+--- a/SharedStatic.cs
++++ b/SharedStatic.cs
+@@ -115,8 +115,11 @@ public class SharedStatic
+     #endregion
+ 
+     #region API Exports
+-    private static readonly Dictionary<string, nint>                                     RegisteredApiExports       = new(StringComparer.OrdinalIgnoreCase);
+-    private static readonly Dictionary<string, nint>.AlternateLookup<ReadOnlySpan<char>> RegisteredApiExportsLookup = RegisteredApiExports.GetAlternateLookup<ReadOnlySpan<char>>();
++    private readonly record struct ApiExportEntry(Delegate Callback, nint Pointer);
++
++    private static readonly object                                                                 ExportGate                 = new();
++    private static readonly Dictionary<string, ApiExportEntry>                                     RegisteredApiExports       = new(StringComparer.OrdinalIgnoreCase);
++    private static readonly Dictionary<string, ApiExportEntry>.AlternateLookup<ReadOnlySpan<char>> RegisteredApiExportsLookup = RegisteredApiExports.GetAlternateLookup<ReadOnlySpan<char>>();
+ 
+     protected unsafe delegate void* GetUnknownPointerDelegate();
+     protected unsafe delegate void  GetPluginUpdateCdnListDelegate(int* count, ushort*** ptr);
+@@ -336,7 +339,19 @@ public class SharedStatic
+     /// <param name="callback">The callback of the function.</param>
+     /// <returns><c>True</c> if it's added. <c>False</c> if the same export name is already registered.</returns>
+     public static bool TryRegisterApiExport<T>(string apiExportName, T callback)
+-        where T : notnull => RegisteredApiExports.TryAdd(apiExportName, Marshal.GetFunctionPointerForDelegate(callback));
++        where T : notnull
++    {
++        if (callback is not Delegate managedCallback)
++        {
++            throw new ArgumentException("An export must be a delegate.", nameof(callback));
++        }
++
++        var entry = new ApiExportEntry(managedCallback, Marshal.GetFunctionPointerForDelegate(callback));
++        lock (ExportGate)
++        {
++            return RegisteredApiExports.TryAdd(apiExportName, entry);
++        }
++    }
+ 
+     /// <summary>
+     /// Retrieve the pointer of the API exports from the lookup table.
+@@ -346,6 +361,11 @@ public class SharedStatic
+     /// <returns><c>0</c> if it's been registered. Otherwise, <see cref="int.MinValue"/> if not registered or if <paramref name="apiExportName"/> is undefined/null.</returns>
+     public static unsafe int TryGetApiExportPointer(char* apiExportName, void** delegateP)
+     {
++        if (delegateP == null)
++        {
++            return int.MinValue;
++        }
++
+         *delegateP = null;
+ 
+         if (apiExportName == null)
+@@ -354,13 +374,16 @@ public class SharedStatic
+         }
+ 
+         ReadOnlySpan<char> exportKeyName = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(apiExportName);
+-        if (!RegisteredApiExportsLookup.TryGetValue(exportKeyName, out nint delegatePSafe))
++        lock (ExportGate)
+         {
+-            return int.MinValue;
+-        }
++            if (!RegisteredApiExportsLookup.TryGetValue(exportKeyName, out ApiExportEntry entry))
++            {
++                return int.MinValue;
++            }
+ 
+-        *delegateP = (void*)delegatePSafe;
+-        return 0;
++            *delegateP = (void*)entry.Pointer;
++            return 0;
++        }
+     }
+     #endregion
+ }

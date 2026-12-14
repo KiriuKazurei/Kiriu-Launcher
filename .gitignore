@@ -380,3 +380,6 @@ load/
 # Transactional game update regression tests (build outputs stay ignored).
 !/Tests/Hypergryph.Update.Regression/
 /Tests/Hypergryph.Update.Regression
+
+# Local agent bridge runtime logs
+.conductor/
