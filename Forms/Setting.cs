@@ -80,7 +80,7 @@ namespace XelLauncher
             @"^https?://github\.com/[^/\s]+/[^/\s]+/(?:pull|issues)/(?<number>[0-9]+)/?(?:[?#].*)?$",
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
         const string RunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
-        const string AppName = "Xel Launcher";
+        const string AppName = "Kiriu Launcher";
         private static bool IsEnglishUi =>
             AntdUI.Localization.CurrentLanguage?.StartsWith("en", StringComparison.OrdinalIgnoreCase) == true;
         private static Color LatestVersionStaticColor =>
@@ -1354,6 +1354,8 @@ namespace XelLauncher
             host.Controls.Add(card);
             return card;
         }
+
+        internal static bool GetStartWithWindowsSafe() => GetStartWithWindows();
 
         private static bool GetStartWithWindows()
         {

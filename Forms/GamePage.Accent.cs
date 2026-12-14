@@ -23,8 +23,8 @@ namespace XelLauncher.Forms
 
             if (_toolSidebar != null)
             {
-                _toolSidebar.Back = Color.FromArgb(188, 34, 37, 43);
-                _toolSidebar.BorderColor = Color.FromArgb(34, 255, 255, 255);
+                _toolSidebar.Back = Color.FromArgb(165, 18, 19, 22);
+                _toolSidebar.BorderColor = Color.FromArgb(24, 255, 255, 255);
             }
 
             ApplyCoverAccentToLaunchControls();
@@ -34,41 +34,56 @@ namespace XelLauncher.Forms
                 _gameInfoBadge.AccentColor = GetCoverAccentPalette().PrimaryHover;
         }
 
+        private static readonly Color OfficialLaunchYellow = Color.FromArgb(245, 232, 22);
+        private static readonly Color OfficialLaunchYellowHover = Color.FromArgb(255, 241, 48);
+        private static readonly Color OfficialLaunchYellowActive = Color.FromArgb(224, 210, 14);
+        private static readonly Color OfficialLaunchTextDark = Color.FromArgb(20, 21, 24);
+        private static readonly Color OfficialDarkCircle = Color.FromArgb(35, 36, 40);
+        private static readonly Color OfficialDarkCircleHover = Color.FromArgb(52, 54, 60);
+        private static readonly Color OfficialDarkCircleActive = Color.FromArgb(24, 25, 29);
+
         private void ApplyCoverAccentToLaunchControls()
         {
             var palette = GetCoverAccentPalette();
 
-            GameStart.BackExtend = $"135, {ToHex(palette.Primary)}, {ToHex(palette.PrimaryHover)}";
-            GameStart.BackHover = palette.PrimaryHover;
-            GameStart.BackActive = palette.PrimaryActive;
+            // Official Hypergryph signature bright yellow launch capsule with embedded dark circular menu button
+            GameStart.BackExtend = "";
+            GameStart.BackColor = OfficialLaunchYellow;
+            GameStart.BackHover = OfficialLaunchYellowHover;
+            GameStart.BackActive = OfficialLaunchYellowActive;
+            GameStart.ForeColor = OfficialLaunchTextDark;
+            GameStart.LoadingWaveColor = Color.FromArgb(55, 20, 21, 24);
 
-            floatMenu.BackExtend = $"135, {ToHex(palette.PrimaryHover)}, {ToHex(palette.PrimaryActive)}";
-            floatMenu.BackHover = palette.Primary;
-            floatMenu.BackActive = palette.PrimaryActive;
+            floatMenu.BackExtend = "";
+            floatMenu.BackColor = OfficialDarkCircle;
+            floatMenu.BackHover = OfficialDarkCircleHover;
+            floatMenu.BackActive = OfficialDarkCircleActive;
+            floatMenu.ForeColor = Color.FromArgb(242, 244, 248);
 
             if (_noticePanel != null)
             {
-                _noticePanel.ToggleBackColor = Color.FromArgb(218, palette.PrimaryActive);
+                _noticePanel.ToggleBackColor = Color.FromArgb(215, 24, 25, 29);
                 _noticePanel.Invalidate();
             }
 
-            btnAccountManage.BackExtend = $"135, {ToHex(palette.PrimaryActive)}, {ToHex(palette.Primary)}";
-            btnAccountManage.BackHover = palette.PrimaryHover;
-            btnAccountManage.BackActive = palette.PrimaryActive;
+            btnAccountManage.BackExtend = "";
+            btnAccountManage.BackColor = Color.FromArgb(205, 24, 25, 29);
+            btnAccountManage.BackHover = OfficialDarkCircleHover;
+            btnAccountManage.BackActive = OfficialDarkCircleActive;
+            btnAccountManage.ForeColor = Color.FromArgb(242, 244, 248);
             btnAccountManage.BorderWidth = 0;
             btnAccountManage.WaveSize = 0;
 
-            accountSelect.BackExtend = $"135, {ToHex(palette.Muted)}, {ToHex(palette.MutedHover)}";
-            accountSelect.BackColor = palette.Muted;
-            accountSelect.BorderColor = Color.FromArgb(92, palette.PrimaryHover);
-            accountSelect.BorderHover = Color.FromArgb(150, palette.PrimaryHover);
-            accountSelect.BorderActive = palette.PrimaryHover;
-            accountSelect.ForeColor = Color.FromArgb(238, 245, 245, 245);
-            accountSelect.PlaceholderColor = Color.FromArgb(190, 245, 245, 245);
-            accountSelect.SelectionColor = Color.FromArgb(80, palette.PrimaryHover);
+            accountSelect.BackExtend = "";
+            accountSelect.BackColor = Color.FromArgb(205, 24, 25, 29);
+            accountSelect.BorderColor = Color.FromArgb(64, 255, 255, 255);
+            accountSelect.BorderHover = Color.FromArgb(130, 255, 255, 255);
+            accountSelect.BorderActive = OfficialLaunchYellow;
+            accountSelect.ForeColor = Color.FromArgb(242, 244, 248);
+            accountSelect.PlaceholderColor = Color.FromArgb(180, 242, 244, 248);
+            accountSelect.SelectionColor = Color.FromArgb(72, 245, 232, 22);
             ApplyGlobalAccentPalette(palette);
             ApplyLaunchPopupItemColors(palette);
-            GameStart.LoadingWaveColor = Color.FromArgb(64, 255, 255, 255);
         }
 
         private void ApplyLaunchPopupItemColors(

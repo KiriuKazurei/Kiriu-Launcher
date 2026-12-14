@@ -80,27 +80,29 @@ namespace XelLauncher.Helpers
 
             if (active > 0.001F)
             {
-                float inset = ScaleDpi(2F, scale) * (1F - active);
-                float frameWidth = ScaleDpi(60F, scale);
-                float frameHeight = ScaleDpi(54F, scale);
+                float frameSize = ScaleDpi(52F, scale);
                 var rect = new RectangleF(
-                    (Width - frameWidth) / 2F + inset,
-                    (Height - frameHeight) / 2F + inset,
-                    frameWidth - inset * 2F,
-                    frameHeight - inset * 2F);
-                int radius = ScaleDpi(9, scale);
-                var color = _selectedProgress >= _hoverProgress
-                    ? _accentColor
-                    : Color.FromArgb(128, 128, 128);
-                int fillAlpha = (int)Math.Round(8 + 34 * _selectedProgress + 14 * _hoverProgress);
-                int borderAlpha = (int)Math.Round(36 + 132 * _selectedProgress + 42 * _hoverProgress);
-                float borderWidth = 1F + _selectedProgress * 0.8F;
+                    (Width - frameSize) / 2F,
+                    (Height - frameSize) / 2F,
+                    frameSize,
+                    frameSize);
+                int radius = ScaleDpi(12, scale);
 
-                using var brush = new SolidBrush(Color.FromArgb(Clamp(fillAlpha, 0, 76), color));
-                using var path = RoundRect(rect, radius);
-                g.FillPath(brush, path);
-                using var pen = new Pen(Color.FromArgb(Clamp(borderAlpha, 0, 168), _accentColor), borderWidth);
-                g.DrawPath(pen, path);
+                // Official Hypergryph style: crisp white rounded ring with dark breathing gap around icon
+                if (_selectedProgress > 0.01F)
+                {
+                    int borderAlpha = Clamp((int)Math.Round(248 * _selectedProgress), 0, 255);
+                    using var path = RoundRect(rect, radius);
+                    using var pen = new Pen(Color.FromArgb(borderAlpha, Color.White), ScaleDpi(1.9F, scale));
+                    g.DrawPath(pen, path);
+                }
+                else if (_hoverProgress > 0.01F)
+                {
+                    int hoverAlpha = Clamp((int)Math.Round(90 * _hoverProgress), 0, 105);
+                    using var path = RoundRect(rect, radius);
+                    using var pen = new Pen(Color.FromArgb(hoverAlpha, Color.White), ScaleDpi(1.3F, scale));
+                    g.DrawPath(pen, path);
+                }
             }
 
             if (ShowSelectionBar && _selectedProgress > 0.001F)
@@ -146,7 +148,7 @@ namespace XelLauncher.Helpers
 
         private void AnimationTimer_Tick(object sender, EventArgs e)
         {
-            const double duration = 150D;
+            const double duration = 90D;
             double progress = Math.Min(1D, _animationWatch.Elapsed.TotalMilliseconds / duration);
             float eased = (float)(1D - Math.Pow(1D - progress, 3D));
 

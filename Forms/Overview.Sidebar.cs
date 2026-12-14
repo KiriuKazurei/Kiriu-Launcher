@@ -20,12 +20,20 @@ namespace XelLauncher.Forms
 
         public void RebuildGameButtons() { }
 
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Drawing.Bitmap> SidebarIconCache =
+            new(StringComparer.OrdinalIgnoreCase);
+
         public void RebuildSidebar()
         {
+            panelSidebarItems.SuspendLayout();
+            try
+            {
             panelSidebarItems.Controls.Clear();
             _sidebarBtns.Clear();
 
             var config = ConfigHelper.Load();
+            int iconSize = SidebarIconSize;
+            int cornerRadius = ScaleForDpi(10);
             foreach (var game in config.Games)
             {
                 var g = game;
@@ -37,19 +45,24 @@ namespace XelLauncher.Forms
                 btn.ShowSelectionBar = false;
                 try
                 {
-                    var ico = GetSidebarIcon(g.IconName);
-                    if (ico != null)
+                    bool roundCorners = GameChannelCatalog.Get(g.IconName)?.RoundIconCorners == true;
+                    string cacheKey = $"{g.IconName}|{iconSize}|{roundCorners}";
+                    btn.GameIcon = SidebarIconCache.GetOrAdd(cacheKey, _ =>
                     {
-                        var src = ico.ToBitmap();
-                        var iconSize = SidebarIconSize;
-                        var dst = new System.Drawing.Bitmap(iconSize, iconSize);
-                        using var g2 = System.Drawing.Graphics.FromImage(dst);
-                        g2.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                        g2.DrawImage(src, 0, 0, iconSize, iconSize);
-                        btn.GameIcon = GameChannelCatalog.Get(g.IconName)?.RoundIconCorners == true
-                            ? ApplyRoundedCorners(dst, ScaleForDpi(10))
-                            : dst;
-                    }
+                        using var ico = GetSidebarIcon(g.IconName);
+                        if (ico == null) return null;
+                        using var src = ico.ToBitmap();
+                        var dst = new System.Drawing.Bitmap(iconSize, iconSize, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                        using (var g2 = System.Drawing.Graphics.FromImage(dst))
+                        {
+                            g2.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                            g2.DrawImage(src, 0, 0, iconSize, iconSize);
+                        }
+                        if (!roundCorners) return dst;
+                        var rounded = ApplyRoundedCorners(dst, cornerRadius);
+                        dst.Dispose();
+                        return rounded;
+                    });
                 }
                 catch { }
                 btn.Click += (s, e) =>
@@ -93,6 +106,11 @@ namespace XelLauncher.Forms
             LayoutSidebarButtons(false);
             if (_currentGame != null)
                 UpdateSelectedGameButton(_currentGame);
+            }
+            finally
+            {
+                panelSidebarItems.ResumeLayout(true);
+            }
         }
 
         private void SidebarBtn_MouseMove(object sender, MouseEventArgs e)
@@ -182,8 +200,15 @@ namespace XelLauncher.Forms
 
         private System.Drawing.Rectangle GetSidebarButtonBounds(int index)
         {
+            int count = panelSidebarItems.Controls.Count;
+            int step = SidebarButtonHeight + SidebarButtonGap;
+            int totalH = count > 0 ? count * step - SidebarButtonGap : 0;
+            int topOffset = totalH > 0 && totalH < panelSidebarItems.ClientSize.Height - ScaleForDpi(140)
+                ? Math.Max(SidebarButtonTop, (panelSidebarItems.ClientSize.Height - totalH) / 2 - ScaleForDpi(24))
+                : SidebarButtonTop;
+
             int x = Math.Max(panelSidebarItems.Padding.Left, (panelSidebarItems.ClientSize.Width - SidebarButtonWidth) / 2);
-            int y = SidebarButtonTop + index * (SidebarButtonHeight + SidebarButtonGap) - panelSidebarItems.ScrollOffset;
+            int y = topOffset + index * step - panelSidebarItems.ScrollOffset;
             return new System.Drawing.Rectangle(x, y, SidebarButtonWidth, SidebarButtonHeight);
         }
 

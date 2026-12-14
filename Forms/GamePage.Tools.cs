@@ -59,15 +59,34 @@ namespace XelLauncher.Forms
             }));
         }
 
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Image> BuiltInToolIconCache = new(StringComparer.OrdinalIgnoreCase);
+
+        private static Image GetCachedToolBitmap(string cacheKey, Func<System.Drawing.Icon> iconFactory)
+        {
+            return BuiltInToolIconCache.GetOrAdd(cacheKey, _ =>
+            {
+                using var icon = iconFactory();
+                using var iconBmp = icon.ToBitmap();
+                var bmp = new Bitmap(42, 42, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                using var g = Graphics.FromImage(bmp);
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                g.DrawImage(iconBmp, 5, 5, 32, 32);
+                return bmp;
+            });
+        }
+
         private AntdUI.Avatar CreateSubButton(System.Drawing.Icon icon, EventHandler clickHandler, string tip)
         {
             var bmp = new Bitmap(42, 42);
             using (var g = Graphics.FromImage(bmp))
+            using (var srcBmp = icon.ToBitmap())
             {
                 g.Clear(Color.Transparent);
                 g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                 g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                g.DrawImage(icon.ToBitmap(), 5, 5, 32, 32);
+                g.DrawImage(srcBmp, 5, 5, 32, 32);
             }
             return CreateSubButton(bmp, clickHandler, tip);
         }
@@ -111,25 +130,25 @@ namespace XelLauncher.Forms
         private void AddBuiltInToolButtons()
         {
             _subBtns.Add(CreateSubButton(
-                LoadPaddedToolImage("Skland.png"),
+                BuiltInToolIconCache.GetOrAdd("Skland.png", _ => LoadPaddedToolImage("Skland.png")),
                 btnSignHub_Click,
                 Localizer.GetRequiredString("App.Game.Sign")));
 
             var channel = GameChannelCatalog.Get(_game.IconName);
             if (channel?.Family == GameFamily.Arknights)
             {
-                _subBtns.Add(CreateSubButton(Properties.Resources.Arknights_Toolbox, btnArkntools_Click, "Arkntools"));
-                _subBtns.Add(CreateSubButton(Properties.Resources.PRTS_WIKI, btnPrtsWiki_Click, "PRTS Wiki"));
-                _subBtns.Add(CreateSubButton(Properties.Resources.Arknights_Yituliu, btnYituliu_Click, "一图流"));
+                _subBtns.Add(CreateSubButton(GetCachedToolBitmap("Arknights_Toolbox", () => Properties.Resources.Arknights_Toolbox), btnArkntools_Click, "Arkntools"));
+                _subBtns.Add(CreateSubButton(GetCachedToolBitmap("PRTS_WIKI", () => Properties.Resources.PRTS_WIKI), btnPrtsWiki_Click, "PRTS Wiki"));
+                _subBtns.Add(CreateSubButton(GetCachedToolBitmap("Arknights_Yituliu", () => Properties.Resources.Arknights_Yituliu), btnYituliu_Click, "一图流"));
             }
             else if (_game.IconName is "GlobalEndfield" or "PlayEndfield" or "SteamEndfield")
             {
-                _subBtns.Add(CreateSubButton(Properties.Resources.endfieldtools, btnEndfieldtools_Click, "Endfield Tools"));
+                _subBtns.Add(CreateSubButton(GetCachedToolBitmap("endfieldtools", () => Properties.Resources.endfieldtools), btnEndfieldtools_Click, "Endfield Tools"));
             }
             else if (channel?.Family == GameFamily.Endfield)
             {
-                _subBtns.Add(CreateSubButton(Properties.Resources.End_Yituliu, btnEndYituliu_Click, "终末地一图流"));
-                _subBtns.Add(CreateSubButton(Properties.Resources.warfarin, btnWarfarin_Click, "Warfarin Wiki"));
+                _subBtns.Add(CreateSubButton(GetCachedToolBitmap("End_Yituliu", () => Properties.Resources.End_Yituliu), btnEndYituliu_Click, "终末地一图流"));
+                _subBtns.Add(CreateSubButton(GetCachedToolBitmap("warfarin", () => Properties.Resources.warfarin), btnWarfarin_Click, "Warfarin Wiki"));
             }
         }
 
@@ -725,38 +744,39 @@ namespace XelLauncher.Forms
 
             try
             {
-                var bitmap = image as Bitmap;
-                bool ownsBitmap = bitmap == null;
-                bitmap ??= new Bitmap(image);
+                using var sample = new Bitmap(4, 4, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                using (var g = Graphics.FromImage(sample))
+                {
+                    g.InterpolationMode = InterpolationMode.Low;
+                    g.CompositingQuality = CompositingQuality.HighSpeed;
+                    g.DrawImage(image, 0, 0, 4, 4);
+                }
+
+                var data = sample.LockBits(new Rectangle(0, 0, 4, 4), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                 try
                 {
-                unchecked
-                {
-                    uint hash = 2166136261;
-                    void Add(int value)
+                    var pixels = new int[16];
+                    System.Runtime.InteropServices.Marshal.Copy(data.Scan0, pixels, 0, 16);
+                    unchecked
                     {
-                        hash ^= (uint)value;
-                        hash *= 16777619;
-                    }
-
-                    Add(bitmap.Width);
-                    Add(bitmap.Height);
-                    for (int y = 0; y < 4; y++)
-                    {
-                        int py = bitmap.Height <= 1 ? 0 : (int)Math.Round(y * (bitmap.Height - 1) / 3F);
-                        for (int x = 0; x < 4; x++)
+                        uint hash = 2166136261;
+                        void Add(int value)
                         {
-                            int px = bitmap.Width <= 1 ? 0 : (int)Math.Round(x * (bitmap.Width - 1) / 3F);
-                            Add(bitmap.GetPixel(px, py).ToArgb());
+                            hash ^= (uint)value;
+                            hash *= 16777619;
                         }
-                    }
 
-                    return $"{bitmap.Width}x{bitmap.Height}:{hash:X8}";
-                }
+                        Add(image.Width);
+                        Add(image.Height);
+                        for (int i = 0; i < pixels.Length; i++)
+                            Add(pixels[i]);
+
+                        return $"{image.Width}x{image.Height}:{hash:X8}";
+                    }
                 }
                 finally
                 {
-                    if (ownsBitmap) bitmap.Dispose();
+                    sample.UnlockBits(data);
                 }
             }
             catch

@@ -19,7 +19,7 @@ namespace XelLauncher
         {
             using var client = new HttpClient();
             client.Timeout = TimeSpan.FromSeconds(10);
-            client.DefaultRequestHeaders.Add("User-Agent", "Xel Launcher/" + Application.ProductVersion);
+            client.DefaultRequestHeaders.Add("User-Agent", "Kiriu Launcher/" + Application.ProductVersion);
             client.DefaultRequestHeaders.Add("Accept", "application/vnd.github+json");
 
             var starsTask = LoadStarsAsync(client, retry);

@@ -47,7 +47,7 @@ namespace XelLauncher
             labelName.Size = new Size(252, 36);
             labelName.Margin = new Padding(0);
             labelName.TabIndex = 1;
-            labelName.Text = "Xel Launcher";
+            labelName.Text = "Kiriu Launcher";
             labelName.TextAlign = ContentAlignment.TopCenter;
             //
             // labelAuthor

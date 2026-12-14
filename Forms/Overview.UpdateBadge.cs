@@ -26,8 +26,8 @@ namespace XelLauncher.Forms
         {
             try
             {
-                var cfg = ConfigHelper.Load();
-                updateBadge.Visible = UpdateHelper.ShouldShowCachedUpdate(cfg, Application.ProductVersion);
+                // Keep hidden badge disabled while legacy top windowBar is hidden to avoid background pulse timer churn.
+                updateBadge.Visible = false;
                 updateBadge.RefreshAnimationState();
             }
             catch { }
@@ -38,7 +38,7 @@ namespace XelLauncher.Forms
             try
             {
                 var cfg = ConfigHelper.Load();
-                updateBadge.Visible = UpdateHelper.ShouldShowCachedUpdate(cfg, Application.ProductVersion);
+                updateBadge.Visible = false;
 
                 if (cfg.UpdateState == null ||
                     !UpdateHelper.ShouldShowUpdateReminder(cfg, Application.ProductVersion))
@@ -121,22 +121,8 @@ namespace XelLauncher.Forms
 
         private void OpenSettingOnUpdatePage()
         {
-            var setting = new Setting(this);
-            setting.NavigateToUpdate();
-            AntdUI.Modal.open(new AntdUI.Modal.Config(this, Localizer.GetRequiredString("Setting"), setting)
-            {
-                BtnHeight = 0,
-                CloseIcon = true,
-            });
-            AntdUI.Config.Animation = setting.Animation;
-            AntdUI.Config.ShadowEnabled = setting.ShadowEnabled;
-            AntdUI.Config.ShowInWindow = setting.ShowInWindow;
-            AntdUI.Config.ScrollBarHide = setting.ScrollBarHide;
-            if (AntdUI.Config.TextRenderingHighQuality != setting.TextRenderingHighQuality)
-            {
-                AntdUI.Config.TextRenderingHighQuality = setting.TextRenderingHighQuality;
-                Refresh();
-            }
+            using var setting = new KiriuSettingDialog(this, initialTab: 3);
+            setting.ShowDialog(this);
             var cfg = ConfigHelper.Load();
             cfg.MinimizeToTray = setting.MinimizeToTray;
             cfg.CloseAfterLaunch = setting.CloseAfterLaunch;

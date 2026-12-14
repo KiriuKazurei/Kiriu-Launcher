@@ -15,6 +15,10 @@ namespace XelLauncher.Forms
 {
     public partial class GamePage : UserControl
     {
+        private KiriuCapsuleMenuButton _capsuleMenuButton;
+        private KiriuLaunchMenuPopup _activeLaunchMenuPopup;
+        private DateTime _lastMenuClosedAtUtc = DateTime.MinValue;
+
         private void BuildLaunchPanel()
         {
             btnArknightsWiki = new AntdUI.Button
@@ -76,18 +80,20 @@ namespace XelLauncher.Forms
 
             GameStart = new GameLaunchButton
             {
-                BackExtend = "135, #6253E1, #04BEFE",
-                IconSvg = "PoweroffOutlined",
+                BackExtend = "",
+                BackColor = Color.FromArgb(245, 232, 22),
+                ForeColor = Color.FromArgb(20, 21, 24),
+                IconSvg = "PlayCircleOutlined",
                 Text = Localizer.GetRequiredString("App.Game.Start"),
                 Location = new Point(224, 0),
-                Size = new Size(164, 52),
+                Size = new Size(226, 56),
                 BorderWidth = 0,
-                Radius = 24,
+                Radius = 28,
                 WaveSize = 0,
-                Padding = new Padding(4),
-                LoadingWaveColor = Color.FromArgb(60, 255, 255, 255),
+                Padding = new Padding(8, 0, 50, 0),
+                LoadingWaveColor = Color.FromArgb(65, 20, 21, 24),
                 Type = AntdUI.TTypeMini.Primary,
-                Font = new Font("Microsoft YaHei UI", 12.5F, FontStyle.Bold),
+                Font = new Font("Microsoft YaHei UI", 13F, FontStyle.Bold),
                 TabStop = false,
             };
             GameStart.Click += GameStart_Click;
@@ -96,23 +102,18 @@ namespace XelLauncher.Forms
 
             floatMenu = new AntdUI.Dropdown
             {
-                BackExtend = "135, #04BEFE, #3a7bd5",
-                IconSvg = "MenuOutlined",
-                Location = new Point(400, 2),
-                Size = new Size(48, 48),
-                BorderWidth = 0,
-                Radius = 24,
-                WaveSize = 0,
-                Type = AntdUI.TTypeMini.Primary,
-                Placement = AntdUI.TAlignFrom.TR,
-                MaxCount = 5,
-                DropDownArrow = false,
-                DropDownRadius = 8,
-                ColorScheme = AntdUI.TAMode.Dark,
+                Visible = false,
+                Size = new Size(44, 44),
             };
 
+            _capsuleMenuButton = new KiriuCapsuleMenuButton
+            {
+                Location = new Point(400, 6),
+                Size = new Size(44, 44),
+            };
+            _capsuleMenuButton.Click += (s, e) => ToggleOfficialLaunchMenu();
+
             AcrylicPopupHelper.Attach(accountSelect);
-            AcrylicPopupHelper.Attach(floatMenu);
 
             floatMenu.Items.Add(new AntdUI.SelectItem(Localizer.GetRequiredString("App.Game.Setting"), "setting").SetIcon("SettingOutlined"));
             floatMenu.SelectedValueChanged += (s, e) =>
@@ -207,11 +208,11 @@ namespace XelLauncher.Forms
 
             panelLaunch = new AntdUI.Panel
             {
-                Radius = 26,
+                Radius = 28,
                 Shadow = 0,
                 ShadowOpacity = 0F,
                 BackColor = Color.Transparent,
-                Size = new Size(448, 52),
+                Size = new Size(460, 56),
                 Anchor = AnchorStyles.None,
             };
 
@@ -219,10 +220,117 @@ namespace XelLauncher.Forms
             panelLaunch.Controls.Add(accountSelect);
             panelLaunch.Controls.Add(btnPreload);
             panelLaunch.Controls.Add(GameStart);
-            panelLaunch.Controls.Add(floatMenu);
+            panelLaunch.Controls.Add(_capsuleMenuButton);
+            _capsuleMenuButton.BringToFront();
 
             DpiChangedAfterParent += (s, e) => ApplyLaunchPanelLayout();
+        }
 
+        private void ToggleOfficialLaunchMenu()
+        {
+            if (_capsuleMenuButton == null || _capsuleMenuButton.IsDisposed || GameStart == null) return;
+
+            // If just closed by clicking the button itself (Deactivate fires right before Click), do not reopen.
+            if ((DateTime.UtcNow - _lastMenuClosedAtUtc).TotalMilliseconds < 180)
+                return;
+
+            if (_activeLaunchMenuPopup != null && !_activeLaunchMenuPopup.IsDisposed)
+            {
+                _activeLaunchMenuPopup.Close();
+                return;
+            }
+
+            var items = new List<KiriuLaunchMenuEntry>
+            {
+                new("游戏设置", true, OpenOfficialGameSettings),
+            };
+
+            if (SupportsGameManagement)
+            {
+                items.Add(new("游戏完整性检查", true, RepairGameIntegrity));
+            }
+
+            if (ServerPayloadUpdater.IsUpdateSupported(_game.IconName))
+            {
+                items.Add(new("切服资源更新", true, () =>
+                {
+                    var content = new ServerPayloadUpdateForm(_overview);
+                    AntdUI.Modal.open(new AntdUI.Modal.Config(
+                        _overview,
+                        Localizer.GetRequiredString("App.PayloadUpdate.Title"),
+                        content)
+                    {
+                        OkText = null,
+                        CancelText = null,
+                        BtnHeight = 0,
+                        MaskClosable = false,
+                        Keyboard = false,
+                    });
+                }));
+            }
+
+            if (SupportsGameManagement)
+            {
+                var cfg = ConfigHelper.Load();
+                var entry = cfg.Games.Find(g => g.IconName == _game.IconName);
+                string path = entry?.RootPath ?? _game.RootPath ?? "";
+                bool hasCache = !string.IsNullOrWhiteSpace(path) && Directory.Exists(Path.Combine(path, "Diffs"));
+                items.Add(new("清理下载缓存", hasCache, () => ClearDownloadCache(path)));
+            }
+
+            var popup = new KiriuLaunchMenuPopup(items, GameStart.Width, DeviceDpi > 0 ? DeviceDpi : 96);
+            var capsuleScreenTopLeft = GameStart.PointToScreen(Point.Empty);
+            int gap = ScaleLaunchPanelValue(8);
+            popup.Location = new Point(capsuleScreenTopLeft.X, capsuleScreenTopLeft.Y - popup.Height - gap);
+
+            _activeLaunchMenuPopup = popup;
+            _capsuleMenuButton.MenuOpen = true;
+            popup.FormClosed += (s, e) =>
+            {
+                _lastMenuClosedAtUtc = DateTime.UtcNow;
+                if (ReferenceEquals(_activeLaunchMenuPopup, popup))
+                    _activeLaunchMenuPopup = null;
+                if (_capsuleMenuButton != null && !_capsuleMenuButton.IsDisposed)
+                    _capsuleMenuButton.MenuOpen = false;
+            };
+            popup.Show(_overview);
+        }
+
+        private void OpenOfficialGameSettings()
+        {
+            using var dlg = new KiriuGameSettingDialog(
+                _game,
+                _overview,
+                UpdateAccountControlsVisibility,
+                () =>
+                {
+                    RefreshGameInfoBadge();
+                    _ = CheckGameStatusAsync(skipVisualMediaRefresh: true);
+                });
+            dlg.ShowDialog(_overview);
+        }
+
+        private void ClearDownloadCache(string path)
+        {
+            string cachePath = Path.Combine(path, "Diffs");
+            if (Directory.Exists(cachePath))
+            {
+                try
+                {
+                    Directory.Delete(cachePath, true);
+                    ResetInstallStateAfterDownloadCacheClear(path);
+                    AntdUI.Message.success(_overview, Localizer.GetRequiredString("App.Game.ClearCacheSuccess"));
+                }
+                catch (Exception ex)
+                {
+                    AntdUI.Message.error(_overview, string.Format(Localizer.GetRequiredString("App.Game.ClearCacheFailed"), ex.Message));
+                }
+            }
+            else
+            {
+                ResetInstallStateAfterDownloadCacheClear(path);
+                AntdUI.Message.info(_overview, Localizer.GetRequiredString("App.Game.NoCache"));
+            }
         }
 
         private void RefreshPreloadButton()
@@ -248,31 +356,57 @@ namespace XelLauncher.Forms
             var hasAccounts = btnAccountManage?.Visible == true && accountSelect?.Visible == true;
             var hasPreload = btnPreload?.Visible == true;
             var x = 0;
-            var compactGap = ScaleLaunchPanelValue(4);
+            var compactGap = ScaleLaunchPanelValue(6);
             var regularGap = ScaleLaunchPanelValue(8);
+            var capsuleHeight = ScaleLaunchPanelValue(56);
+            var capsuleWidth = ScaleLaunchPanelValue(232);
+            var menuSize = ScaleLaunchPanelValue(44);
+            var menuInset = (capsuleHeight - menuSize) / 2;
+
+            panelLaunch.Height = capsuleHeight;
+            GameStart.Size = new Size(capsuleWidth, capsuleHeight);
+            GameStart.Radius = capsuleHeight / 2;
+            GameStart.Padding = new Padding(ScaleLaunchPanelValue(8), 0, menuSize + menuInset + ScaleLaunchPanelValue(6), 0);
+
+            floatMenu.Size = new Size(menuSize, menuSize);
+            floatMenu.Radius = menuSize / 2;
+            ApplyCircularRegion(floatMenu);
 
             if (hasAccounts)
             {
-                btnAccountManage.Location = new Point(compactGap, compactGap);
-                accountSelect.Location = new Point(btnAccountManage.Right + regularGap, 0);
-                x = accountSelect.Right + compactGap;
+                btnAccountManage.Location = new Point(0, (capsuleHeight - btnAccountManage.Height) / 2);
+                accountSelect.Location = new Point(btnAccountManage.Right + compactGap, (capsuleHeight - accountSelect.Height) / 2);
+                x = accountSelect.Right + regularGap;
             }
 
             if (hasPreload)
             {
-                btnPreload.Location = new Point(x, 0);
-                x = btnPreload.Right + compactGap;
+                btnPreload.Location = new Point(x, (capsuleHeight - btnPreload.Height) / 2);
+                x = btnPreload.Right + regularGap;
             }
 
             GameStart.Location = new Point(x, 0);
-            x = GameStart.Right + regularGap;
+            if (_capsuleMenuButton != null && !_capsuleMenuButton.IsDisposed)
+            {
+                _capsuleMenuButton.Size = new Size(menuSize, menuSize);
+                _capsuleMenuButton.Location = new Point(GameStart.Right - menuSize - menuInset, menuInset);
+                ApplyCircularRegion(_capsuleMenuButton);
+                _capsuleMenuButton.BringToFront();
+            }
 
-            floatMenu.Location = new Point(x, ScaleLaunchPanelValue(2));
-            x = floatMenu.Right;
-
-            panelLaunch.Width = x;
+            panelLaunch.Width = GameStart.Right;
             PositionLaunchPanel();
             PositionNoticePanel();
+        }
+
+        private static void ApplyCircularRegion(Control control)
+        {
+            if (control == null || control.IsDisposed || control.Width <= 0 || control.Height <= 0) return;
+            using var path = new GraphicsPath();
+            path.AddEllipse(1, 1, control.Width - 2, control.Height - 2);
+            var oldRegion = control.Region;
+            control.Region = new Region(path);
+            oldRegion?.Dispose();
         }
 
         private int ScaleLaunchPanelValue(int value)

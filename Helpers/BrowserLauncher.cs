@@ -20,7 +20,7 @@ namespace XelLauncher.Helpers
             {
                 LogHelper.LogError(ex, "OpenSystemBrowser");
                 MessageBox.Show(Localizer.GetRequiredString("App.Browser.OpenFailed") +
-                    Environment.NewLine + ex.Message, "Xel Launcher",
+                    Environment.NewLine + ex.Message, "Kiriu Launcher",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }

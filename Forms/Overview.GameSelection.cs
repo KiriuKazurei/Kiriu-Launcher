@@ -28,6 +28,19 @@ namespace XelLauncher.Forms
                 return;
             }
 
+            // Fast zero-redraw in-place switch for Arknights Official <-> Bilibili:
+            // keep background cover, notices, toolbars, and window chrome completely untouched.
+            if (!forceReload &&
+                _currentGamePage != null &&
+                !_currentGamePage.IsDisposed &&
+                _currentGamePage.CanSwitchInPlaceTo(g))
+            {
+                _currentGame = g;
+                UpdateSelectedGameButton(g);
+                _currentGamePage.SwitchGameEntryInPlace(g);
+                return;
+            }
+
             _isSwitchingGame = true;
             UpdateSelectedGameButton(g);
             var oldPage = _currentGamePage;
@@ -57,7 +70,7 @@ namespace XelLauncher.Forms
                     Visible = false
                 };
                 initialCoverImage = null;
-                SetSurfaceColor(panelMain, System.Drawing.Color.Black);
+                SetSurfaceColor(panelMain, KiriuCanvasBackColor);
                 panelMain.SuspendLayout();
                 layoutSuspended = true;
                 panelMain.Controls.Add(newPage);
@@ -65,32 +78,8 @@ namespace XelLauncher.Forms
                 newPage.Bounds = panelMain.ClientRectangle;
                 newPage.PerformLayout();
                 newPage.UpdateLaunchPanelColor();
-                bool sameCover = oldPage == null || oldPage.IsDisposed || oldPage.HasSameCoverAs(newPage);
-                if (!sameCover)
-                {
-                    oldCoverImage = oldPage.CloneCoverImageForTransition();
-                    newPage.PrepareCoverFadeFrom(oldCoverImage);
-                    oldCoverImage = null;
-                }
-                newPage.PrepareSwitchInStart();
                 panelMain.ResumeLayout(true);
                 layoutSuspended = false;
-
-                if (oldPage != null && !oldPage.IsDisposed)
-                    await oldPage.PlaySwitchOutAsync();
-
-                bool hasDifferentPendingGameAfterSwitchOut =
-                    _pendingGame != null &&
-                    (_pendingGame.IconName != g.IconName ||
-                     _pendingGame.RootPath != g.RootPath ||
-                     _pendingGame.Name != g.Name);
-
-                if (hasDifferentPendingGameAfterSwitchOut)
-                {
-                    if (oldPage != null && !oldPage.IsDisposed)
-                        await oldPage.PlaySwitchInAsync();
-                    return;
-                }
 
                 layoutSuspended = true;
 
@@ -98,6 +87,7 @@ namespace XelLauncher.Forms
                 _currentGamePage = newPage;
                 newPage.Visible = true;
                 newPage.BringToFront();
+                AttachKiriuWindowControls(newPage.GetServerPayloadNotificationHost());
                 RehostServerPayloadNotification();
                 newPage.Update();
 
@@ -113,7 +103,6 @@ namespace XelLauncher.Forms
                 newPage = null;
                 activePage.UpdateLaunchPanelColor();
                 UpdateSelectedGameButton(g);
-                await activePage.PlaySwitchInAsync();
             }
             finally
             {

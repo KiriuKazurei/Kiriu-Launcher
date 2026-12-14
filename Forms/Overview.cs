@@ -20,10 +20,10 @@ namespace XelLauncher.Forms
         private GameEntry _pendingGame = null;
         private bool _pendingGameForceReload;
         private static readonly bool StartupAnnouncementEnabled = false;
-        private int SidebarButtonWidth => ScaleForDpi(88);
-        private int SidebarButtonHeight => ScaleForDpi(64);
-        private int SidebarButtonGap => ScaleForDpi(4);
-        private int SidebarButtonTop => ScaleForDpi(6);
+        private int SidebarButtonWidth => ScaleForDpi(62);
+        private int SidebarButtonHeight => ScaleForDpi(58);
+        private int SidebarButtonGap => ScaleForDpi(8);
+        private int SidebarButtonTop => ScaleForDpi(8);
         private int SidebarIconSize => ScaleForDpi(44);
 
         private SidebarButton _dragBtn = null;
@@ -55,10 +55,11 @@ namespace XelLauncher.Forms
         public Overview(bool top)
         {
             InitializeComponent();
+            InitializeKiriuShell();
             // Keep the docked header actions from painting over PageHeader's bottom divider.
             windowBar.Padding = new Padding(0, 0, 0, 1);
             this.Icon = Properties.Resources.icon;
-            windowBar.Text = "Xel Launcher ";
+            windowBar.Text = "Kiriu Launcher";
             AntdUI.Config.DropDownMarginFurther = true;
 
             TopMost = top;

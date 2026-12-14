@@ -188,18 +188,19 @@ namespace XelLauncher.Forms
             dividerSidebarV.Thickness = 1F;
             //
 
+            BackColor = Color.FromArgb(35, 36, 40);
             ClientSize = new Size(1280, 760);
             Controls.Add(panelMain);
             Controls.Add(dividerSidebarV);
             Controls.Add(panelSidebar);
             Controls.Add(windowBar);
             Font = new Font("Microsoft YaHei UI", 12F);
-            ForeColor = Color.Black;
+            ForeColor = Color.FromArgb(236, 238, 242);
             Icon = Properties.Resources.icon;
             MinimumSize = new Size(660, 400);
             Name = "Overview";
             StartPosition = FormStartPosition.CenterScreen;
-            Text = "Xel Launcher";
+            Text = "Kiriu Launcher";
             windowBar.ResumeLayout(false);
             ResumeLayout(false);
         }

@@ -36,6 +36,8 @@ namespace XelLauncher.Forms
             }
         }
 
+        private static readonly Color CoverCanvasBackColor = Color.FromArgb(12, 13, 16);
+
         public CoverPictureBox()
         {
             DoubleBuffered = true;
@@ -43,7 +45,7 @@ namespace XelLauncher.Forms
                      ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.ResizeRedraw |
                      ControlStyles.UserPaint, true);
-            BackColor = Color.Black;
+            BackColor = CoverCanvasBackColor;
         }
 
         public void PrepareFadeFrom(Image image)
@@ -131,7 +133,7 @@ namespace XelLauncher.Forms
         protected override void OnPaintBackground(PaintEventArgs pevent)
         {
             if (Image == null)
-                base.OnPaintBackground(pevent);
+                pevent.Graphics.Clear(CoverCanvasBackColor);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -139,7 +141,7 @@ namespace XelLauncher.Forms
             if (Image == null) return;
             var g = e.Graphics;
             EnsureRenderCache();
-            g.Clear(Color.Black);
+            g.Clear(CoverCanvasBackColor);
             g.CompositingQuality = CompositingQuality.HighSpeed;
             g.CompositingMode = CompositingMode.SourceOver;
 
@@ -193,7 +195,7 @@ namespace XelLauncher.Forms
         {
             var bitmap = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             using var g = Graphics.FromImage(bitmap);
-            g.Clear(Color.Black);
+            g.Clear(CoverCanvasBackColor);
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.CompositingQuality = CompositingQuality.HighSpeed;
@@ -202,7 +204,7 @@ namespace XelLauncher.Forms
             attributes.SetWrapMode(WrapMode.TileFlipXY);
             g.DrawImage(
                 image,
-                new Rectangle(-1, -1, Width + 2, Height + 2),
+                new Rectangle(0, 0, Width, Height),
                 src.X,
                 src.Y,
                 src.Width,

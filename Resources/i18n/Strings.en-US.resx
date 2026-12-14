@@ -2668,7 +2668,7 @@
     <value>Create an independent Bilibili client</value>
   </data>
   <data name="App.LinkedClient.ConfirmMessage" xml:space="preserve">
-    <value>An independent Bilibili client will be created in the selected empty folder and will share matching game resources with the official client. Both folders must be on the same NTFS volume, and the target folder must be empty. Close the game and both vendor launchers while this runs. Do not update or repair either client while sharing is active. Detach sharing in Xel Launcher before using any updater. Continue?</value>
+    <value>An independent Bilibili client will be created in the selected empty folder and will share matching game resources with the official client. Both folders must be on the same NTFS volume, and the target folder must be empty. Close the game and both vendor launchers while this runs. Do not update or repair either client while sharing is active. Detach sharing in Kiriu Launcher before using any updater. Continue?</value>
   </data>
   <data name="App.LinkedClient.Creating" xml:space="preserve">
     <value>Creating the linked client…</value>

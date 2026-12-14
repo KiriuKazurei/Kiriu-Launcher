@@ -77,19 +77,21 @@ namespace XelLauncher.Forms
 
         private void ApplyThemeSurfaceColors(Color background, Color header, Color foreground)
         {
-            var divider = Blend(background, foreground, 0.16F);
-            BackColor = background;
-            ForeColor = foreground;
+            var outer = KiriuShellOuterColor;
+            var rail = KiriuSidebarSurfaceColor;
+            BackColor = outer;
+            ForeColor = Color.FromArgb(236, 238, 242);
             windowBar.BackColor = header;
-            SetSurfaceColor(panelSidebar, background);
-            SetSurfaceColor(panelSidebarItems, background);
-            SetSurfaceColor(sidebarBottomPad, background);
-            SetSurfaceColor(panelMain, _currentGamePage != null ? Color.Black : background);
-            dividerSidebarV.BackColor = background;
-            dividerSidebar.ColorSplit = divider;
-            dividerSidebarV.ColorSplit = divider;
-            btnSidebarManage.BackColor = background;
-            btnSidebarManage.ForeColor = foreground;
+            SetSurfaceColor(panelSidebar, rail);
+            SetSurfaceColor(panelSidebarItems, rail);
+            SetSurfaceColor(sidebarBottomPad, rail);
+            SetSurfaceColor(panelMain, KiriuCanvasBackColor);
+            if (_kiriuBrandHeader != null && !_kiriuBrandHeader.IsDisposed)
+                _kiriuBrandHeader.BackColor = rail;
+            if (_kiriuSidebarSpacer != null && !_kiriuSidebarSpacer.IsDisposed)
+                _kiriuSidebarSpacer.BackColor = outer;
+            btnSidebarManage.BackColor = rail;
+            btnSidebarManage.ForeColor = Color.FromArgb(228, 230, 235);
             btnSidebarManage.Invalidate();
             foreach (var button in _sidebarBtns)
                 button.Invalidate();

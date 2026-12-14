@@ -7,21 +7,9 @@ namespace XelLauncher.Forms
     {
         private void btn_setting_Click(object sender, EventArgs e)
         {
-            var setting = new Setting(this);
-            AntdUI.Modal.open(new AntdUI.Modal.Config(this, Localizer.GetRequiredString("Setting"), setting)
-            {
-                BtnHeight = 0,
-                CloseIcon = true,
-            });
-            AntdUI.Config.Animation = setting.Animation;
-            AntdUI.Config.ShadowEnabled = setting.ShadowEnabled;
-            AntdUI.Config.ShowInWindow = setting.ShowInWindow;
-            AntdUI.Config.ScrollBarHide = setting.ScrollBarHide;
-            if (AntdUI.Config.TextRenderingHighQuality != setting.TextRenderingHighQuality)
-            {
-                AntdUI.Config.TextRenderingHighQuality = setting.TextRenderingHighQuality;
-                Refresh();
-            }
+            using var setting = new KiriuSettingDialog(this, 0);
+            setting.ShowDialog(this);
+
             var cfg = ConfigHelper.Load();
             cfg.MinimizeToTray = setting.MinimizeToTray;
             cfg.CloseAfterLaunch = setting.CloseAfterLaunch;
@@ -33,6 +21,7 @@ namespace XelLauncher.Forms
             cfg.HideToolSidebar = setting.HideToolSidebar;
             cfg.ShowGameData = setting.ShowGameData;
             ConfigHelper.Save(cfg);
+
             _currentGamePage?.ApplyToolSidebarVisibility(setting.HideToolSidebar);
             _currentGamePage?.ApplyGameDataVisibility(setting.ShowGameData);
             Setting.ApplyStartWithWindows(setting.StartWithWindows);

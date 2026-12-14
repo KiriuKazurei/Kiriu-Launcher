@@ -7,7 +7,7 @@ namespace XelLauncher.Forms
 {
     internal sealed class ThemeSurfacePanel : Panel
     {
-        private Color _surfaceColor = Color.Transparent;
+        private Color _surfaceColor = Color.FromArgb(20, 21, 24);
         private bool _overlayScrollEnabled;
         private bool _overlayScrollVisible;
         private bool _overlayScrollDragging;
@@ -88,7 +88,8 @@ namespace XelLauncher.Forms
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            using var brush = new SolidBrush(_surfaceColor);
+            var color = _surfaceColor.A == 0 ? Color.FromArgb(20, 21, 24) : _surfaceColor;
+            using var brush = new SolidBrush(color);
             e.Graphics.FillRectangle(brush, ClientRectangle);
         }
 

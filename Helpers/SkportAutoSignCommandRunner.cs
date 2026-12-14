@@ -15,7 +15,7 @@ namespace XelLauncher.Helpers
             using var notifyIcon = new NotifyIcon
             {
                 Icon = Properties.Resources.icon,
-                Text = "Xel Launcher",
+                Text = "Kiriu Launcher",
                 Visible = true,
             };
             var context = new ApplicationContext();

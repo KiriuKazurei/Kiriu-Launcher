@@ -11,7 +11,7 @@ namespace XelLauncher.Forms
             _trayIcon = new NotifyIcon
             {
                 Icon = Properties.Resources.icon,
-                Text = "Xel Launcher",
+                Text = "Kiriu Launcher",
                 Visible = false,
             };
             var menu = new ContextMenuStrip();

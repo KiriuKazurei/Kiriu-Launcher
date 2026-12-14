@@ -13,6 +13,8 @@ namespace XelLauncher
 {
     static class Program
     {
+        internal static readonly Stopwatch StartupStopwatch = Stopwatch.StartNew();
+
         [STAThread]
         static void Main(string[] args)
         {
@@ -39,16 +41,16 @@ namespace XelLauncher
                 e.SetObserved();
             };
 
-            PluginDnsResolver.Configure();
-
             if (args.Any(arg => string.Equals(arg, "--skyland-auto-sign", StringComparison.OrdinalIgnoreCase)))
             {
+                PluginDnsResolver.Configure();
                 SkylandAutoSignCommandRunner.Run();
                 return;
             }
 
             if (args.Any(arg => string.Equals(arg, "--skport-auto-sign", StringComparison.OrdinalIgnoreCase)))
             {
+                PluginDnsResolver.Configure();
                 SkportAutoSignCommandRunner.Run();
                 return;
             }
@@ -56,7 +58,7 @@ namespace XelLauncher
             if (!IsWindows10Version22H2OrLater())
             {
                 MessageBox.Show(
-                    "XelLauncher 需要 Windows 10 22H2（内部版本 19045）或更高版本。\r\n\r\n请升级系统后再运行。",
+                    "Kiriu Launcher 需要 Windows 10 22H2（内部版本 19045）或更高版本。\r\n\r\n请升级系统后再运行。",
                     "系统版本不受支持",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
@@ -92,7 +94,7 @@ namespace XelLauncher
             using var singleInstance = TryCreateSingleInstance();
             if (singleInstance == null)
             {
-                MessageBox.Show("XelLauncher 已在运行，请勿重复打开。", "XelLauncher",
+                MessageBox.Show("Kiriu Launcher 已在运行，请勿重复打开。", "Kiriu Launcher",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -103,10 +105,11 @@ namespace XelLauncher
                 : AntdUI.Localization.CurrentLanguage;
             AntdUI.Localization.Provider = new Localizer();
             AntdUI.Localization.SetLanguage(lang);
+            var darkBorder = System.Drawing.Color.FromArgb(46, 48, 54);
             AntdUI.Config.Theme()
                 .Dark(AppTheme.DarkBackground, AppTheme.DarkForeground)
                 .Light(AppTheme.LightBackground, AppTheme.LightForeground)
-                .FormBorderColor(AppTheme.LightBorder, AppTheme.DarkBorder);
+                .FormBorderColor(darkBorder, darkBorder);
             AntdUI.Config.IsDark = cfg.ThemeMode switch
             {
                 "dark" => true,
@@ -118,9 +121,16 @@ namespace XelLauncher
             AntdUI.Config.ShowInWindow = true;
             AntdUI.Config.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             AntdUI.Config.SetEmptyImageSvg(Properties.Resources.icon_empty, Properties.Resources.icon_empty_dark);
-            AntdUI.SvgDb.Emoji = AntdUI.FluentFlat.Emoji;
             if (!string.IsNullOrEmpty(cfg.PrimaryColor))
                 AntdUI.Style.SetPrimary(System.Drawing.ColorTranslator.FromHtml(cfg.PrimaryColor));
+
+            // Defer heavy non-first-frame initializers (FluentFlat Emoji table & plugin DNS hook)
+            // off the UI startup critical path to cut cold-start time significantly.
+            _ = Task.Run(() =>
+            {
+                try { PluginDnsResolver.Configure(); } catch { }
+                try { AntdUI.SvgDb.Emoji = AntdUI.FluentFlat.Emoji; } catch { }
+            });
 
             if (command == "m") Application.Run(new Main());
             else Application.Run(new Overview(command == "t"));
@@ -184,12 +194,11 @@ namespace XelLauncher
         {
             try
             {
+                // Release ImageSharp's pooled buffers without forcing a stop-the-world GC
+                // or calling EmptyWorkingSet (which evicts active UI pages to disk and
+                // causes sporadic hard-page-fault UI freezes on subsequent clicks).
                 SixLabors.ImageSharp.Configuration.Default.MemoryAllocator.ReleaseRetainedResources();
-                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced);
-                GC.WaitForPendingFinalizers();
-
-                if (Environment.OSVersion.Platform == PlatformID.Win32NT)
-                    EmptyWorkingSet(Process.GetCurrentProcess().Handle);
+                GC.Collect(1, GCCollectionMode.Optimized, blocking: false);
             }
             catch { }
         }

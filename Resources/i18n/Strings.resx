@@ -2668,7 +2668,7 @@
     <value>创建独立 B 服客户端</value>
   </data>
   <data name="App.LinkedClient.ConfirmMessage" xml:space="preserve">
-    <value>将在所选空目录中创建独立 B 服客户端，并与官服共享相同的游戏资源文件。官服与目标目录必须位于同一 NTFS 分区，目标目录必须为空；创建期间请关闭游戏、官服启动器和 B 服启动器。共享期间请勿使用任何启动器更新或修复；需要更新时，请先在 Xel Launcher 的 B 服设置中解除共享。是否继续？</value>
+    <value>将在所选空目录中创建独立 B 服客户端，并与官服共享相同的游戏资源文件。官服与目标目录必须位于同一 NTFS 分区，目标目录必须为空；创建期间请关闭游戏、官服启动器和 B 服启动器。共享期间请勿使用任何启动器更新或修复；需要更新时，请先在 Kiriu Launcher 的 B 服设置中解除共享。是否继续？</value>
   </data>
   <data name="App.LinkedClient.Creating" xml:space="preserve">
     <value>正在创建硬链接客户端…</value>
